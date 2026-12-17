@@ -12,6 +12,7 @@ pub mod domain;
 pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
+pub mod pki;
 pub mod privileged;
 #[cfg(test)]
 pub(crate) mod testutil;
@@ -72,15 +73,17 @@ pub enum Category {
     AccountHygiene,
     DomainConfiguration,
     Acl,
+    Pki,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [
+    pub const ALL: [Category; 6] = [
         Category::PrivilegedAccounts,
         Category::KerberosDelegation,
         Category::AccountHygiene,
         Category::DomainConfiguration,
         Category::Acl,
+        Category::Pki,
     ];
 
     pub fn label(self) -> &'static str {
@@ -90,6 +93,7 @@ impl Category {
             Category::AccountHygiene => "Konto-Hygiene",
             Category::DomainConfiguration => "Domänenkonfiguration",
             Category::Acl => "Berechtigungen (ACL)",
+            Category::Pki => "Zertifikatsdienste (AD CS)",
         }
     }
 }
@@ -211,6 +215,13 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(acl::AdminSdHolderRights),
         Box::new(acl::PrivilegedObjectRights),
         Box::new(acl::PrivilegedObjectOwners),
+        Box::new(pki::Esc1),
+        Box::new(pki::Esc2),
+        Box::new(pki::Esc3),
+        Box::new(pki::Esc4),
+        Box::new(pki::Esc5),
+        Box::new(pki::Esc9),
+        Box::new(pki::Esc15),
     ]
 }
 

@@ -152,3 +152,10 @@ Erweiterung nach M5 (`checks/hardening.rs`, 5 Checks, nur LDAP):
 - DOM-009: 7. Zeichen von dSHeuristics (fLDAPBlockAnonOps) = „2“ erlaubt anonyme LDAP-Operationen. Quelle MS-ADTS 6.1.1.2.4.1.2; gegen eine Testumgebung prüfen. Snapshots vor dieser Version zeigen „bestanden“, weil das Attribut nicht erfasst wurde.
 - PRIV-006 erwartet: Benutzer 513 oder 514, Computer/(g/d)MSA 515, DC 516, RODC 521. Vertrauenskonten werden nicht bewertet.
 - DOM-008 erkennt Everyone/ANONYMOUS LOGON/Authenticated Users nur, wenn sie als Foreign Security Principal im Container CN=ForeignSecurityPrincipals sichtbar sind (Standard).
+
+AD CS (`model/pki.rs`, `checks/pki.rs`, Kategorie „Zertifikatsdienste (AD CS)“):
+- Erfasst per LDAP aus `CN=Public Key Services,CN=Services,<Konfiguration>`: pKIEnrollmentService (Name, DNS, veröffentlichte Vorlagen, SD), pKICertificateTemplate (Flags, EKUs, Anwendungsrichtlinien, SD), SDs von NTAuthCertificates und dem Vorlagen-Container. Drei bis vier Abfragen, nur wenn eine CA existiert.
+- Checks: ESC1, ESC2, ESC3, ESC4, ESC5 (nur die genannten Objekte), ESC9, ESC15. Bewertet werden nur veröffentlichte Vorlagen und nur Allow-ACEs; „nicht privilegiert“ = nicht Tier 0 nach `acl::Principals`.
+- Nicht abgedeckt, weil Registry/RPC/HTTP der CA nötig: ESC6 (EDITF_ATTRIBUTESUBJECTALTNAME2), ESC7 (CA-Manager-Rechte), ESC8 (Web-Enrollment/NTLM-Relay), ESC10/ESC11, ESC13 (OID-Gruppenverknüpfung, wäre per LDAP machbar).
+- Sicher (MS-CRTD): Flag-Werte ENROLLEE_SUPPLIES_SUBJECT 0x1, PEND_ALL_REQUESTS 0x2, NO_SECURITY_EXTENSION 0x80000; Rechte-GUIDs Certificate-Enrollment 0e10c968-…, Certificate-AutoEnrollment a05b8cc2-….
+- Prüfen: ENROLLEE_SUPPLIES_SUBJECT_ALT_NAME (0x10000) wird wie Subject behandelt. ESC9 ist mit Durchsetzung der starken Zertifikatzuordnung (seit Feb. 2025 Standard) weitgehend entschärft; deshalb nur „Mittel“. Referenz-URLs (SpecterOps-PDF, Certipy-Blog, TrustedSec) bei Gelegenheit gegenprüfen.

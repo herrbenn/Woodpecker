@@ -16,7 +16,7 @@ use crate::model::sid::well_known::{
     RID_ENTERPRISE_ADMINS, RID_GROUP_POLICY_CREATOR_OWNERS, RID_SCHEMA_ADMINS,
 };
 use crate::model::{
-    Account, Bytes, DomainInfo, ForestInfo, Group, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot,
+    Account, Bytes, DomainInfo, ForestInfo, Group, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot, pki::Pki,
 };
 
 /// Safety net against servers that never finish a range sequence.
@@ -140,6 +140,9 @@ pub fn collect<D: Directory + ?Sized>(
         );
     }
 
+    progress("AD CS: Zertifizierungsstellen und Vorlagen …");
+    let pki = collect_pki(dir, &root.config_nc, &mut warnings);
+
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -175,6 +178,7 @@ pub fn collect<D: Directory + ?Sized>(
         foreign_principals,
         trusts,
         fine_grained_policies,
+        pki,
         warnings,
     })
 }
@@ -391,6 +395,69 @@ fn recycle_bin<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Op
         "CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,{config_nc}"
     );
     Ok(base_entry(dir, &dn, &["msDS-EnabledFeatureBL"])?.map(|e| e.has("msDS-EnabledFeatureBL")))
+}
+
+/// AD CS from the configuration partition: enterprise CAs, templates and the
+/// SDs ESC4/ESC5 look at. Unreadable → warning and None (checks n/a);
+/// no CA → empty `Pki`.
+fn collect_pki<D: Directory + ?Sized>(dir: &mut D, config_nc: &str, warnings: &mut Vec<String>) -> Option<Pki> {
+    let pks = format!("CN=Public Key Services,CN=Services,{config_nc}");
+    let mut pki = Pki::default();
+    let cas = onelevel_with_sd(
+        dir,
+        &format!("CN=Enrollment Services,{pks}"),
+        "(objectClass=pKIEnrollmentService)",
+        parse::CA_ATTRS,
+    );
+    match cas {
+        Ok(v) => {
+            for e in &v {
+                match parse::parse_ca(e) {
+                    Ok(c) => pki.authorities.push(c),
+                    Err(err) => warnings.push(format!("Zertifizierungsstelle übersprungen: {err}")),
+                }
+            }
+        }
+        Err(e) => {
+            warnings.push(format!("AD CS nicht lesbar: {e}"));
+            return None;
+        }
+    }
+    if pki.authorities.is_empty() {
+        return Some(pki);
+    }
+    let templates_dn = format!("CN=Certificate Templates,{pks}");
+    match onelevel_with_sd(dir, &templates_dn, "(objectClass=pKICertificateTemplate)", parse::TEMPLATE_ATTRS) {
+        Ok(v) => {
+            for e in &v {
+                match parse::parse_template(e) {
+                    Ok(t) => pki.templates.push(t),
+                    Err(err) => warnings.push(format!("Zertifikatvorlage übersprungen: {err}")),
+                }
+            }
+        }
+        Err(e) => {
+            warnings.push(format!("Zertifikatvorlagen nicht lesbar: {e}"));
+            return None;
+        }
+    }
+    pki.ntauth_sd = read_sd(dir, &format!("CN=NTAuthCertificates,{pks}"), warnings);
+    pki.templates_container_sd = read_sd(dir, &templates_dn, warnings);
+    Some(pki)
+}
+
+/// One-level search with owner + DACL; a missing container is an empty list.
+fn onelevel_with_sd<D: Directory + ?Sized>(
+    dir: &mut D,
+    base: &str,
+    filter: &str,
+    attrs: &[&str],
+) -> Result<Vec<RawEntry>> {
+    let req = SearchRequest::new(base, Scope::OneLevel, filter, attrs).with_sd_flags(sd_flags::OWNER_AND_DACL);
+    match dir.search(&req) {
+        Err(AdqError::NoSuchObject(_)) => Ok(Vec::new()),
+        r => r,
+    }
 }
 
 /// Forest-wide dSHeuristics string; None if unset (all defaults).
@@ -646,6 +713,49 @@ mod tests {
         assert!(snap.groups.iter().any(|g| g.sid.to_string() == format!("{root_sid}-519")));
         let q = gc.requests.iter().find(|r| r.scope == Scope::Subtree).unwrap();
         assert!(q.filter.starts_with("(|(objectSid=\\01\\05\\00"));
+    }
+
+    #[test]
+    fn pki_collection() {
+        let pks = "CN=Public Key Services,CN=Services,CN=Configuration,DC=corp,DC=example";
+        let mut d = base_fake();
+        d.add("DC=corp,DC=example", Scope::Subtree, None, vec![]);
+        // Without a CA: empty Pki, templates are not queried.
+        let snap = collect(&mut d, &root(), meta(), &mut |_| {}).unwrap();
+        assert_eq!(snap.pki.as_ref().map(|p| p.authorities.len()), Some(0));
+
+        d.add(
+            &format!("CN=Enrollment Services,{pks}"),
+            Scope::OneLevel,
+            None,
+            vec![RawEntry::new("CN=CORP-CA")
+                .with("cn", &["CORP-CA"])
+                .with("certificateTemplates", &["User", "WebServer"])
+                .with_bin(ATTR_SD, vec![9])],
+        );
+        d.add(
+            &format!("CN=Certificate Templates,{pks}"),
+            Scope::OneLevel,
+            None,
+            vec![RawEntry::new("CN=WebServer")
+                .with("cn", &["WebServer"])
+                .with("msPKI-Template-Schema-Version", &["1"])
+                .with("msPKI-Certificate-Name-Flag", &["1"])
+                // Negative int32 as AD returns it for high bits.
+                .with("msPKI-Enrollment-Flag", &["-2147483648"])
+                .with("pKIExtendedKeyUsage", &["1.3.6.1.5.5.7.3.1"])],
+        );
+        let snap = collect(&mut d, &root(), meta(), &mut |_| {}).unwrap();
+        let pki = snap.pki.unwrap();
+        assert_eq!(pki.authorities[0].templates, vec!["User", "WebServer"]);
+        assert_eq!(pki.authorities[0].security_descriptor, Some(Bytes(vec![9])));
+        let t = &pki.templates[0];
+        assert_eq!(t.schema_version, Some(1));
+        assert!(t.enrollee_supplies_subject());
+        assert_eq!(t.enrollment_flag, 0x8000_0000);
+        assert!(!t.client_auth());
+        let q = d.requests.iter().find(|r| r.base.starts_with("CN=Certificate Templates")).unwrap();
+        assert_eq!(q.sd_flags, Some(sd_flags::OWNER_AND_DACL));
     }
 
     #[test]

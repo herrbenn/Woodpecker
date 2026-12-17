@@ -3,6 +3,7 @@
 
 pub mod bytes;
 pub mod flags;
+pub mod pki;
 pub mod sd;
 pub mod sid;
 pub mod time;
@@ -43,6 +44,9 @@ pub struct Snapshot {
     pub trusts: Vec<Trust>,
     #[serde(default)]
     pub fine_grained_policies: Vec<FineGrainedPolicy>,
+    /// AD CS; None = not collected (snapshot before this feature).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pki: Option<pki::Pki>,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -329,6 +333,7 @@ mod tests {
             foreign_principals: vec![],
             trusts: vec![],
             fine_grained_policies: vec![],
+            pki: None,
             warnings: vec!["Testwarnung".into()],
         }
     }

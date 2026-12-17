@@ -3,6 +3,7 @@
 use crate::error::{AdqError, Result};
 use crate::ldap::RawEntry;
 use crate::model::flags::{pwd_properties, sam_account_type};
+use crate::model::pki::{CertAuthority, CertTemplate};
 use crate::model::time::{filetime_to_unix, parse_generalized_time};
 use crate::model::{
     Account, AccountKind, AdInterval, Bytes, FineGrainedPolicy, ForeignPrincipal, Group,
@@ -229,6 +230,49 @@ pub fn parse_domain_policy(e: &RawEntry) -> Result<PasswordPolicy> {
         lockout_threshold: e.first_u32("lockoutThreshold")?,
         lockout_duration: interval(e, "lockoutDuration")?,
         lockout_window: interval(e, "lockOutObservationWindow")?,
+    })
+}
+
+pub const CA_ATTRS: &[&str] = &["cn", "dNSHostName", "certificateTemplates", "nTSecurityDescriptor"];
+
+pub const TEMPLATE_ATTRS: &[&str] = &[
+    "cn",
+    "displayName",
+    "msPKI-Template-Schema-Version",
+    "msPKI-Certificate-Name-Flag",
+    "msPKI-Enrollment-Flag",
+    "msPKI-RA-Signature",
+    "pKIExtendedKeyUsage",
+    "msPKI-Certificate-Application-Policy",
+    "nTSecurityDescriptor",
+];
+
+fn sd_of(e: &RawEntry) -> Option<Bytes> {
+    e.first_bytes("nTSecurityDescriptor").map(|b| Bytes(b.to_vec()))
+}
+
+pub fn parse_ca(e: &RawEntry) -> Result<CertAuthority> {
+    Ok(CertAuthority {
+        name: req_str(e, "cn")?,
+        dn: e.dn.clone(),
+        dns_host_name: opt_str(e, "dNSHostName")?,
+        templates: e.strs("certificateTemplates")?,
+        security_descriptor: sd_of(e),
+    })
+}
+
+pub fn parse_template(e: &RawEntry) -> Result<CertTemplate> {
+    Ok(CertTemplate {
+        name: req_str(e, "cn")?,
+        dn: e.dn.clone(),
+        display_name: opt_str(e, "displayName")?,
+        schema_version: e.first_u32("msPKI-Template-Schema-Version")?,
+        name_flag: e.first_u32_bits("msPKI-Certificate-Name-Flag")?.unwrap_or(0),
+        enrollment_flag: e.first_u32_bits("msPKI-Enrollment-Flag")?.unwrap_or(0),
+        ra_signatures: e.first_u32("msPKI-RA-Signature")?.unwrap_or(0),
+        ekus: e.strs("pKIExtendedKeyUsage")?,
+        application_policies: e.strs("msPKI-Certificate-Application-Policy")?,
+        security_descriptor: sd_of(e),
     })
 }
 

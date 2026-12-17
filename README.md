@@ -3,7 +3,7 @@
 Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
 Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
 
-Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 36 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 43 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -46,6 +46,13 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
 | ACL-004 | Gefährliche Rechte auf privilegierten Gruppen, Konten, DCs |
 | ACL-005 | Besitzer privilegierter Objekte |
+| PKI-001 | ESC1: Vorlage mit frei wählbarem Antragsteller + Client-Authentifizierung |
+| PKI-002 | ESC2: Vorlage für beliebige Zwecke (Any Purpose / ohne EKU) |
+| PKI-003 | ESC3: Registrierungs-Agent-Vorlage |
+| PKI-004 | ESC4: Vorlagen durch nicht privilegierte Principals änderbar |
+| PKI-005 | ESC5: Gefährliche Rechte auf CA-Objekt, NTAuthCertificates, Vorlagen-Container |
+| PKI-006 | ESC9: Anmelde-Vorlage ohne Sicherheitserweiterung |
+| PKI-007 | ESC15 (EKUwu): Schema-v1-Vorlage mit frei wählbarem Antragsteller |
 
 ## Benutzung
 
