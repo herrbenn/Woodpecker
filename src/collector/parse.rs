@@ -33,6 +33,7 @@ const ACCOUNT_ATTRS_BASE: &[&str] = &[
     "dNSHostName",
     "userPrincipalName",
     "displayName",
+    "description",
 ];
 pub const ATTR_LEGACY_LAPS: &str = "ms-Mcs-AdmPwdExpirationTime";
 pub const ATTR_WINDOWS_LAPS: &str = "msLAPS-PasswordExpirationTime";
@@ -177,6 +178,7 @@ pub fn parse_account(e: &RawEntry) -> Result<Account> {
         legacy_laps_expiration: filetime(e, ATTR_LEGACY_LAPS)?,
         windows_laps_expiration: filetime(e, ATTR_WINDOWS_LAPS)?,
         security_descriptor: None,
+        description: opt_str(e, "description")?,
     })
 }
 

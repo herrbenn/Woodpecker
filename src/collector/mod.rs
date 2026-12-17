@@ -59,6 +59,10 @@ pub fn collect<D: Directory + ?Sized>(
         warnings.push(format!("AD-Papierkorb-Status nicht lesbar: {e}"));
         None
     });
+    let ds_heuristics = ds_heuristics(dir, &root.config_nc).unwrap_or_else(|e| {
+        warnings.push(format!("dSHeuristics nicht lesbar: {e}"));
+        None
+    });
     let (legacy_laps, windows_laps) = laps_schema(dir, &root.schema_nc).unwrap_or_else(|e| {
         warnings.push(format!("LAPS-Schema nicht prüfbar: {e}"));
         (false, false)
@@ -164,6 +168,7 @@ pub fn collect<D: Directory + ?Sized>(
             recycle_bin_enabled,
             legacy_laps_schema: legacy_laps,
             windows_laps_schema: windows_laps,
+            ds_heuristics,
         },
         accounts,
         groups,
@@ -386,6 +391,15 @@ fn recycle_bin<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Op
         "CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,{config_nc}"
     );
     Ok(base_entry(dir, &dn, &["msDS-EnabledFeatureBL"])?.map(|e| e.has("msDS-EnabledFeatureBL")))
+}
+
+/// Forest-wide dSHeuristics string; None if unset (all defaults).
+fn ds_heuristics<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Option<String>> {
+    let dn = format!("CN=Directory Service,CN=Windows NT,CN=Services,{config_nc}");
+    match base_entry(dir, &dn, &["dSHeuristics"])? {
+        Some(e) => Ok(e.first_str("dSHeuristics")?.map(str::to_owned)),
+        None => Ok(None),
+    }
 }
 
 /// (legacy LAPS schema present, Windows LAPS schema present)

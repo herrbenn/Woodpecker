@@ -112,6 +112,9 @@ pub struct ForestInfo {
     pub legacy_laps_schema: bool,
     /// Schema contains msLAPS-PasswordExpirationTime (Windows LAPS).
     pub windows_laps_schema: bool,
+    /// dSHeuristics of CN=Directory Service (None = not set, i.e. defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ds_heuristics: Option<String>,
 }
 
 /// Default domain policy or a PSO (same semantics).
@@ -151,6 +154,8 @@ pub struct Account {
     pub upn: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub uac: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_group_rid: Option<u32>,
@@ -292,6 +297,7 @@ mod tests {
                 recycle_bin_enabled: Some(false),
                 legacy_laps_schema: true,
                 windows_laps_schema: false,
+                ds_heuristics: None,
             },
             accounts: vec![Account {
                 kind: AccountKind::Computer,
@@ -317,6 +323,7 @@ mod tests {
                 legacy_laps_expiration: None,
                 windows_laps_expiration: None,
                 security_descriptor: None,
+                description: None,
             }],
             groups: vec![],
             foreign_principals: vec![],

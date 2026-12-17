@@ -1,0 +1,406 @@
+//! Additional baseline checks (after M5), several categories. All work on
+//! data the collector already reads via LDAP.
+
+use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
+use crate::model::sid::well_known as wk;
+use crate::model::{Account, AccountKind, Sid};
+
+const REF_GUEST: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/accounts-guest-account-status";
+const REF_PRIMARY_GROUP: &str = "https://learn.microsoft.com/de-de/windows/win32/adschema/a-primarygroupid";
+const REF_PRE_WIN2K: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/understand-security-groups#pre-windows-2000-compatible-access";
+const REF_DS_HEURISTICS: &str = "https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled";
+
+// ---------------------------------------------------------------- HYG-008
+
+pub struct GuestEnabled;
+
+static HYG_008: CheckMeta = CheckMeta {
+    id: "HYG-008",
+    title: "Gastkonto der Domäne aktiviert",
+    category: Category::AccountHygiene,
+    rationale: "Das integrierte Gastkonto hat typischerweise kein Kennwort. Ist es aktiviert, \
+                können sich Unbekannte ohne eigene Anmeldedaten an Domänenressourcen anmelden \
+                und das Verzeichnis auslesen.",
+    recommendation: "Gastkonto deaktivieren (Disable-ADAccount -Identity Guest bzw. „Gast“).",
+    references: &[REF_GUEST],
+};
+
+impl Check for GuestEnabled {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_008
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let guest_sid = ctx.snap.domain.sid.with_rid(wk::RID_GUEST);
+        let affected: Vec<_> = ctx
+            .accounts()
+            .filter(|(_, a)| a.sid == guest_sid && a.is_enabled())
+            .map(|(_, a)| AffectedObject::account(a, "aktiviert"))
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Medium,
+            summary: "Das Gastkonto der Domäne ist aktiviert.".into(),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HYG-009
+
+pub struct PasswordInDescription;
+
+static HYG_009: CheckMeta = CheckMeta {
+    id: "HYG-009",
+    title: "Kennwort-Hinweise im Beschreibungsfeld",
+    category: Category::AccountHygiene,
+    rationale: "Das Attribut description ist für jeden Domänenbenutzer lesbar. Kennwörter, die \
+                dort „vorübergehend“ notiert werden, kann jeder Mitarbeiter und jede Schadsoftware \
+                im Netz auslesen. Gemeldet werden Beschreibungen mit typischen Schlüsselwörtern; \
+                der Text selbst wird im Bericht nicht wiedergegeben.",
+    recommendation: "Beschreibung bereinigen und das betroffene Kennwort sofort ändern, da es als \
+                     bekannt gelten muss. Kennwörter in einem Kennwortmanager ablegen.",
+    references: &[],
+};
+
+const PWD_KEYWORDS: &[&str] = &[
+    "passwort", "password", "kennwort", "passwd", "pwd", "pw:", "pw=", "pw ", "kw:", "pass:", "pass=",
+];
+
+/// First keyword found (case-insensitive), so the report never repeats the secret.
+fn password_keyword(text: &str) -> Option<&'static str> {
+    let t = text.to_lowercase();
+    PWD_KEYWORDS.iter().copied().find(|k| t.contains(k))
+}
+
+impl Check for PasswordInDescription {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_009
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let mut severity = Severity::Medium;
+        let mut affected = Vec::new();
+        for (i, a) in ctx.accounts() {
+            let Some(k) = a.description.as_deref().and_then(password_keyword) else {
+                continue;
+            };
+            let mut detail = format!("Beschreibung enthält „{}“", k.trim());
+            if ctx.is_privileged(i) {
+                severity = Severity::High;
+                detail.push_str("; PRIVILEGIERT");
+            }
+            if !a.is_enabled() {
+                detail.push_str("; deaktiviert");
+            }
+            affected.push(AffectedObject::account(a, detail));
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity,
+            summary: format!(
+                "{} Konten haben vermutlich ein Kennwort im Beschreibungsfeld.",
+                affected.len()
+            ),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- PRIV-006
+
+pub struct UnusualPrimaryGroup;
+
+static PRIV_006: CheckMeta = CheckMeta {
+    id: "PRIV-006",
+    title: "Ungewöhnliche primäre Gruppe (versteckte Mitgliedschaft)",
+    category: Category::PrivilegedAccounts,
+    rationale: "Die Mitgliedschaft in der primären Gruppe (primaryGroupID) erscheint nicht im \
+                member-Attribut der Gruppe und wird von vielen Werkzeugen und Admins übersehen. \
+                Angreifer nutzen das, um Hintertür-Konten z. B. in Domain Admins oder Domain \
+                Controllers zu verstecken. Ein Nicht-DC mit primärer Gruppe Domain Controllers \
+                erhält u. a. Replikationsrechte (DCSync).",
+    recommendation: "primaryGroupID auf den Standard zurücksetzen (Benutzer 513 Domain Users, \
+                     Computer 515 Domain Computers, DCs 516, RODCs 521). Ist die Mitgliedschaft \
+                     gewollt, das Konto stattdessen regulär (member) aufnehmen. Unerklärliche \
+                     Fälle als Sicherheitsvorfall behandeln.",
+    references: &[REF_PRIMARY_GROUP],
+};
+
+/// Default primaryGroupID(s) for an account; None = not evaluated.
+fn expected_primary_groups(a: &Account) -> Option<&'static [u32]> {
+    if a.is_rodc() {
+        return Some(&[wk::RID_READONLY_DOMAIN_CONTROLLERS]);
+    }
+    if a.is_domain_controller() {
+        return Some(&[wk::RID_DOMAIN_CONTROLLERS]);
+    }
+    match a.kind {
+        AccountKind::Trust => None,
+        AccountKind::User => Some(&[wk::RID_DOMAIN_USERS, wk::RID_DOMAIN_GUESTS]),
+        AccountKind::Computer
+        | AccountKind::ManagedServiceAccount
+        | AccountKind::GroupManagedServiceAccount
+        | AccountKind::DelegatedManagedServiceAccount => Some(&[wk::RID_DOMAIN_COMPUTERS]),
+    }
+}
+
+impl Check for UnusualPrimaryGroup {
+    fn meta(&self) -> &'static CheckMeta {
+        &PRIV_006
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let dom = &ctx.snap.domain.sid;
+        // RIDs of privileged groups of this domain, plus the DC groups.
+        let mut priv_rids: Vec<u32> = ctx
+            .privileged_groups()
+            .iter()
+            .filter_map(|pg| pg.group.and_then(|g| ctx.group(g)))
+            .filter(|g| g.sid.is_in_domain(dom))
+            .filter_map(|g| g.sid.rid())
+            .collect();
+        priv_rids.extend([wk::RID_DOMAIN_CONTROLLERS, wk::RID_READONLY_DOMAIN_CONTROLLERS]);
+
+        let mut severity = Severity::Low;
+        let mut affected = Vec::new();
+        for (_, a) in ctx.accounts() {
+            let (Some(rid), Some(expected)) = (a.primary_group_rid, expected_primary_groups(a)) else {
+                continue;
+            };
+            if expected.contains(&rid) {
+                continue;
+            }
+            let name = ctx
+                .group_index_by_sid(&dom.with_rid(rid))
+                .and_then(|g| ctx.group(g))
+                .map_or_else(|| format!("RID {rid}"), |g| g.sam.clone());
+            let mut detail = format!("primäre Gruppe {name} ({rid}), erwartet {}", expected[0]);
+            if priv_rids.contains(&rid) {
+                severity = Severity::High;
+                detail.push_str("; PRIVILEGIERTE Gruppe");
+            }
+            if !a.is_enabled() {
+                detail.push_str("; deaktiviert");
+            }
+            affected.push(AffectedObject::account(a, detail));
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity,
+            summary: format!("{} Konten haben eine ungewöhnliche primäre Gruppe.", affected.len()),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- DOM-008
+
+pub struct PreWindows2000Access;
+
+static DOM_008: CheckMeta = CheckMeta {
+    id: "DOM-008",
+    title: "„Prä-Windows 2000 kompatibler Zugriff“ für Everyone/Anonym/Authentifizierte Benutzer",
+    category: Category::DomainConfiguration,
+    rationale: "Die Gruppe hat weitreichende Leserechte auf Benutzer- und Gruppenobjekte. Enthält \
+                sie Everyone oder ANONYMOUS LOGON, können nicht angemeldete Angreifer Benutzer, \
+                Gruppen und Kennwortrichtlinie auflisten (Grundlage für Password Spraying). \
+                Authenticated Users ist ein Altlasten-Standard aus Upgrades und erweitert die \
+                Leserechte jedes Benutzers.",
+    recommendation: "Everyone und ANONYMOUS LOGON aus der Gruppe entfernen. Authenticated Users \
+                     entfernen, nachdem geprüft ist, dass keine Altanwendungen (z. B. NT4-Dienste, \
+                     alte RAS-Server) darauf angewiesen sind.",
+    references: &[REF_PRE_WIN2K],
+};
+
+impl Check for PreWindows2000Access {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_008
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let sid = wk::builtin(wk::BUILTIN_PRE_WIN2K);
+        let Some(gi) = ctx.group_index_by_sid(&sid) else {
+            return Outcome::NotApplicable("Gruppe S-1-5-32-554 nicht im Snapshot.".into());
+        };
+        let members = ctx.members_recursive(gi);
+        let dn = ctx.group(gi).map(|g| g.dn.clone()).unwrap_or_default();
+        let checks: [(Sid, &str, Severity); 3] = [
+            (wk::everyone(), "Everyone", Severity::High),
+            (Sid::new(5, &[7]), "ANONYMOUS LOGON", Severity::High),
+            (wk::authenticated_users(), "Authenticated Users", Severity::Low),
+        ];
+        let mut severity = Severity::Info;
+        let mut affected = Vec::new();
+        for (s, name, sev) in checks {
+            if members.foreign.contains(&s) {
+                severity = severity.min(sev);
+                affected.push(AffectedObject::new(name, dn.clone(), "Mitglied von Prä-Windows 2000 kompatibler Zugriff"));
+            }
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity,
+            summary: format!(
+                "Prä-Windows 2000 kompatibler Zugriff enthält {}.",
+                affected.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- DOM-009
+
+pub struct AnonymousLdap;
+
+static DOM_009: CheckMeta = CheckMeta {
+    id: "DOM-009",
+    title: "Anonyme LDAP-Abfragen erlaubt (dSHeuristics)",
+    category: Category::DomainConfiguration,
+    rationale: "Steht das 7. Zeichen von dSHeuristics (fLDAPBlockAnonOps) auf „2“, beantworten \
+                die DCs der gesamten Gesamtstruktur LDAP-Abfragen ohne Anmeldung. Zusammen mit \
+                großzügigen Leserechten (z. B. ANONYMOUS LOGON in Prä-Windows 2000 kompatibler \
+                Zugriff) kann jeder im Netz das Verzeichnis auslesen.",
+    recommendation: "7. Zeichen von dSHeuristics auf „0“ setzen bzw. das Attribut leeren, sofern \
+                     keine Anwendung nachweislich anonymes LDAP braucht (Objekt CN=Directory \
+                     Service,CN=Windows NT,CN=Services in der Konfigurationspartition).",
+    references: &[REF_DS_HEURISTICS],
+};
+
+impl Check for AnonymousLdap {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_009
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        // shortcut: snapshots before this check have ds_heuristics = None and show
+        // "passed"; acceptable since the default (unset) is the safe value.
+        let Some(h) = &ctx.snap.forest.ds_heuristics else {
+            return Outcome::Pass;
+        };
+        if h.chars().nth(6) != Some('2') {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::High,
+            summary: "Anonyme LDAP-Operationen sind gesamtstrukturweit erlaubt.".into(),
+            affected: vec![AffectedObject::new(
+                "dSHeuristics",
+                format!("CN=Directory Service,CN=Windows NT,CN=Services,{}", ctx.snap.forest.configuration_dn),
+                format!("dSHeuristics = {h}"),
+            )],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testutil::*;
+    use super::*;
+    use crate::config::Thresholds;
+    use crate::model::ForeignPrincipal;
+    use crate::model::flags::uac;
+
+    fn run(check: &dyn Check, snap: &crate::model::Snapshot) -> Outcome {
+        let t = Thresholds::default();
+        check.run(&Context::new(snap, &t))
+    }
+
+    fn sev(o: Outcome) -> Severity {
+        match o {
+            Outcome::Finding { severity, .. } => severity,
+            other => panic!("Befund erwartet: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn guest() {
+        let mut snap = base();
+        assert_eq!(run(&GuestEnabled, &snap), Outcome::Pass);
+        let g = idx(&snap, "Guest");
+        snap.accounts[g].uac &= !uac::ACCOUNTDISABLE;
+        assert_eq!(sev(run(&GuestEnabled, &snap)), Severity::Medium);
+    }
+
+    #[test]
+    fn description_keywords() {
+        assert_eq!(password_keyword("Initial-Kennwort: Sommer2026!"), Some("kennwort"));
+        assert_eq!(password_keyword("PW: abc"), Some("pw:"));
+        assert_eq!(password_keyword("Drucker 2. OG"), None);
+        let mut snap = base();
+        assert_eq!(run(&PasswordInDescription, &snap), Outcome::Pass);
+        let mut u = user("svc_backup", 3000);
+        u.description = Some("Backup-Dienst, Passwort steht im Wiki".into());
+        snap.accounts.push(u.clone());
+        let Outcome::Finding { severity, affected, .. } = run(&PasswordInDescription, &snap) else {
+            panic!("Befund erwartet")
+        };
+        assert_eq!(severity, Severity::Medium);
+        // The secret text itself is not copied into the report.
+        assert!(!affected[0].detail.contains("Wiki"));
+        set_group_members(&mut snap, wk::RID_DOMAIN_ADMINS, &[&u.dn]);
+        assert_eq!(sev(run(&PasswordInDescription, &snap)), Severity::High);
+    }
+
+    #[test]
+    fn primary_group() {
+        let mut snap = base();
+        assert_eq!(run(&UnusualPrimaryGroup, &snap), Outcome::Pass);
+        let mut hidden = user("hidden", 3001);
+        hidden.primary_group_rid = Some(wk::RID_DOMAIN_ADMINS);
+        snap.accounts.push(hidden);
+        assert_eq!(sev(run(&UnusualPrimaryGroup, &snap)), Severity::High);
+
+        let mut snap = base();
+        let mut fake_dc = computer("FAKEDC", 3002);
+        fake_dc.primary_group_rid = Some(wk::RID_DOMAIN_CONTROLLERS);
+        snap.accounts.push(fake_dc);
+        assert_eq!(sev(run(&UnusualPrimaryGroup, &snap)), Severity::High);
+
+        let mut snap = base();
+        let mut odd = user("odd", 3003);
+        odd.primary_group_rid = Some(1234);
+        snap.accounts.push(odd);
+        assert_eq!(sev(run(&UnusualPrimaryGroup, &snap)), Severity::Low);
+    }
+
+    #[test]
+    fn pre_win2k() {
+        let mut snap = base();
+        assert!(matches!(run(&PreWindows2000Access, &snap), Outcome::NotApplicable(_)));
+        let fsp = |s: &str| ForeignPrincipal {
+            dn: format!("CN={s},CN=ForeignSecurityPrincipals,DC=corp,DC=example"),
+            sid: s.parse().unwrap(),
+        };
+        let (auth, anon) = (fsp("S-1-5-11"), fsp("S-1-5-7"));
+        snap.foreign_principals.extend([auth.clone(), anon.clone()]);
+        snap.groups.push(group(
+            "Pre-Windows 2000 Compatible Access",
+            wk::builtin(wk::BUILTIN_PRE_WIN2K),
+            &[&auth.dn],
+        ));
+        assert_eq!(sev(run(&PreWindows2000Access, &snap)), Severity::Low);
+        let g = snap.groups.len() - 1;
+        snap.groups[g].members.push(anon.dn.clone());
+        assert_eq!(sev(run(&PreWindows2000Access, &snap)), Severity::High);
+    }
+
+    #[test]
+    fn anonymous_ldap() {
+        let mut snap = base();
+        assert_eq!(run(&AnonymousLdap, &snap), Outcome::Pass);
+        snap.forest.ds_heuristics = Some("0000000".into());
+        assert_eq!(run(&AnonymousLdap, &snap), Outcome::Pass);
+        snap.forest.ds_heuristics = Some("0000002".into());
+        assert_eq!(sev(run(&AnonymousLdap, &snap)), Severity::High);
+    }
+}

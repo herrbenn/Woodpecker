@@ -44,6 +44,7 @@ pub fn user(sam: &str, rid: u32) -> Account {
         legacy_laps_expiration: None,
         windows_laps_expiration: None,
         security_descriptor: None,
+        description: None,
     }
 }
 
@@ -133,6 +134,7 @@ pub fn base() -> Snapshot {
             recycle_bin_enabled: Some(true),
             legacy_laps_schema: false,
             windows_laps_schema: true,
+            ds_heuristics: None,
         },
         accounts: vec![admin, guest, krbtgt],
         groups: vec![da, admins, ea, sa, pu, du],

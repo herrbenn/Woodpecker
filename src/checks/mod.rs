@@ -9,6 +9,7 @@ pub mod acl;
 pub mod context;
 pub mod delegation;
 pub mod domain;
+pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
 pub mod privileged;
@@ -179,6 +180,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(privileged::PrivilegedPasswordHygiene),
         Box::new(privileged::OrphanedAdminCount),
         Box::new(privileged::KrbtgtPasswordAge),
+        Box::new(hardening::UnusualPrimaryGroup),
         Box::new(kerberos::PrivilegedKerberoastable),
         Box::new(kerberos::UnprivilegedKerberoastable),
         Box::new(kerberos::AsRepRoastable),
@@ -193,6 +195,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(accounts::InactiveComputers),
         Box::new(accounts::UnsupportedOperatingSystems),
         Box::new(accounts::SidHistory),
+        Box::new(hardening::GuestEnabled),
+        Box::new(hardening::PasswordInDescription),
         Box::new(domain::DefaultPasswordPolicy),
         Box::new(domain::FineGrainedPolicies),
         Box::new(domain::MachineAccountQuota),
@@ -200,6 +204,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(domain::RecycleBin),
         Box::new(domain::LapsCoverage),
         Box::new(domain::Trusts),
+        Box::new(hardening::PreWindows2000Access),
+        Box::new(hardening::AnonymousLdap),
         Box::new(acl::DcSync),
         Box::new(acl::DomainRootRights),
         Box::new(acl::AdminSdHolderRights),

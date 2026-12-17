@@ -146,3 +146,9 @@ Umsetzung und Unsicherheiten M4:
 - Als privilegiert (Tier 0) gelten SYSTEM, Enterprise DCs, SELF, CREATOR OWNER, Administrators, Domain Admins, DCs, RODCs, Key Admins, alle Mitglieder und verschachtelten Gruppen der privilegierten Gruppen, alle DC-Konten sowie SIDs mit RID 498/518/519/527 aus Domänen dieses Forests (eigene Domäne, Root-SID aus dem GC, Trust-Partner mit WITHIN_FOREST). Enterprise Admins vertrauter fremder Forests gelten nicht als Tier 0. Eine NULL-DACL wird als „Everyone: Vollzugriff“ (Kritisch) gemeldet.
 - Die verwendeten GUIDs (DS-Replication-Get-Changes(-All), User-Force-Change-Password, member, servicePrincipalName, msDS-KeyCredentialLink, msDS-AllowedToActOnBehalfOfOtherIdentity, gPLink) sind in allen Gesamtstrukturen gleich; Quelle MS-ADA/MS-ADTS. Gegen eine echte Umgebung gegenprüfen.
 - Snapshots aus M1–M3 enthalten keine Security Descriptors; die ACL-Checks sind dann „nicht anwendbar“ und die Kategorie wird nicht bewertet.
+
+Erweiterung nach M5 (`checks/hardening.rs`, 5 Checks, nur LDAP):
+- HYG-009 liest zusätzlich `description` der Konten. Gemeldet wird nur das gefundene Schlüsselwort, nie der Text (der Bericht soll kein Kennwort enthalten). Schlüsselwortliste ist bewusst grob; Fehlalarme möglich (z. B. „Passwort-Reset-Dienst“).
+- DOM-009: 7. Zeichen von dSHeuristics (fLDAPBlockAnonOps) = „2“ erlaubt anonyme LDAP-Operationen. Quelle MS-ADTS 6.1.1.2.4.1.2; gegen eine Testumgebung prüfen. Snapshots vor dieser Version zeigen „bestanden“, weil das Attribut nicht erfasst wurde.
+- PRIV-006 erwartet: Benutzer 513 oder 514, Computer/(g/d)MSA 515, DC 516, RODC 521. Vertrauenskonten werden nicht bewertet.
+- DOM-008 erkennt Everyone/ANONYMOUS LOGON/Authenticated Users nur, wenn sie als Foreign Security Principal im Container CN=ForeignSecurityPrincipals sichtbar sind (Standard).

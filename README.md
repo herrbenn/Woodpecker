@@ -3,7 +3,7 @@
 Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
 Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
 
-Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 30 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 36 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -15,6 +15,7 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | PRIV-003 | Privilegierte Konten mit nie ablaufendem oder altem Kennwort |
 | PRIV-004 | Verwaiste adminCount=1-Objekte |
 | PRIV-005 | Alter des krbtgt-Kennworts (inkl. RODC-krbtgt) |
+| PRIV-006 | Ungewöhnliche primäre Gruppe (versteckte Mitgliedschaft, getarnte DCs) |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -29,6 +30,8 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | HYG-005 | Inaktive Computer |
 | HYG-006 | Nicht mehr unterstützte Betriebssysteme |
 | HYG-007 | sIDHistory |
+| HYG-008 | Gastkonto aktiviert |
+| HYG-009 | Kennwort-Hinweise im Beschreibungsfeld |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -36,6 +39,8 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | DOM-005 | AD-Papierkorb |
 | DOM-006 | LAPS-Abdeckung (Legacy + Windows LAPS) |
 | DOM-007 | Vertrauensstellungen |
+| DOM-008 | Prä-Windows 2000 kompatibler Zugriff (Everyone/Anonym/Authenticated Users) |
+| DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
