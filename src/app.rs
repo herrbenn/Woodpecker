@@ -139,9 +139,22 @@ fn probe(host: &str, domain: &str, settings: &Settings) -> Result<(AdConnection,
     }
 }
 
+/// Strict DNS name check first: the host ends up in an ldap(s):// URL, so
+/// "evil.example/x.corp.example" must not pass the suffix test.
 fn host_in_domain(host: &str, domain: &str) -> bool {
-    let (h, d) = (host.to_ascii_lowercase(), domain.trim_end_matches('.').to_ascii_lowercase());
-    !d.is_empty() && h.trim_end_matches('.').ends_with(&format!(".{d}"))
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    let d = domain.trim_end_matches('.').to_ascii_lowercase();
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.split('.').all(|l| {
+                !l.is_empty()
+                    && l.len() <= 63
+                    && !l.starts_with('-')
+                    && !l.ends_with('-')
+                    && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    };
+    valid(&h) && valid(&d) && h.ends_with(&format!(".{d}"))
 }
 
 fn credentials(settings: &Settings) -> Result<Credentials> {
@@ -197,5 +210,10 @@ mod tests {
         assert!(!host_in_domain("dc01.evilcorp.example", "corp.example"));
         assert!(!host_in_domain("corp.example", "corp.example"));
         assert!(!host_in_domain("dc01.corp.example", ""));
+        assert!(!host_in_domain("evil.example/x.corp.example", "corp.example"));
+        assert!(!host_in_domain("evil.example:636#.corp.example", "corp.example"));
+        assert!(!host_in_domain("evil.example?.corp.example", "corp.example"));
+        assert!(!host_in_domain("a..corp.example", "corp.example"));
+        assert!(!host_in_domain("-dc.corp.example", "corp.example"));
     }
 }
