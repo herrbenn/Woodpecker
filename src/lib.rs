@@ -1,4 +1,4 @@
-//! adquick – lesender Active-Directory-Security-Quickcheck.
+//! Woodpecker – lesender Active-Directory-Security-Quickcheck.
 //!
 //! Schichten:
 //! - [`ldap`]: Verbindung, Bind, paged Search, Rohdaten (`RawEntry`)

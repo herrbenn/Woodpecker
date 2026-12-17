@@ -1,5 +1,5 @@
-# adquick – Beispielkonfiguration.
-# Als "config.toml" neben adquick.exe ablegen oder per --config angeben.
+# Woodpecker – Beispielkonfiguration.
+# Als "config.toml" neben Woodpecker.exe ablegen oder per --config angeben.
 # Alle Werte sind optional. CLI-Argumente haben Vorrang.
 # Kennwörter werden hier bewusst NICHT unterstützt.
 
@@ -9,7 +9,7 @@
 # simple_bind = false              # true: Benutzer/Kennwort-Abfrage (erzwingt LDAPS)
 # user = "auditor@corp.example"    # nur für simple_bind
 # insecure_tls = false             # nur für Tests
-# output_dir = "C:\\Temp\\adquick"
+# output_dir = "C:\\Temp\\Woodpecker"
 # save_snapshot = false
 # page_size = 500                  # 1..5000; AD-Standard MaxPageSize = 1000
 # timeout_secs = 30

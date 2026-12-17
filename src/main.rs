@@ -4,13 +4,13 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use clap::Parser as _;
 
-use adquick::app;
-use adquick::checks::{self, Context};
-use adquick::cli::Cli;
-use adquick::config::{self, Settings};
-use adquick::model::Snapshot;
-use adquick::model::time::now_unix;
-use adquick::report;
+use woodpecker::app;
+use woodpecker::checks::{self, Context};
+use woodpecker::cli::Cli;
+use woodpecker::config::{self, Settings};
+use woodpecker::model::Snapshot;
+use woodpecker::model::time::now_unix;
+use woodpecker::report;
 
 fn main() -> ExitCode {
     let code = match run() {
@@ -22,7 +22,7 @@ fn main() -> ExitCode {
     };
     // Double-click start (no arguments, interactive console): keep the window
     // open so the result is readable. Scripts redirect stdin and are not affected.
-    // shortcut: a bare `adquick` in a terminal also waits for Enter; detecting the
+    // shortcut: a bare `Woodpecker` in a terminal also waits for Enter; detecting the
     // Explorer launch exactly needs GetConsoleProcessList (unsafe FFI, forbidden here).
     if std::env::args_os().len() == 1 && std::io::stdin().is_terminal() {
         eprintln!();

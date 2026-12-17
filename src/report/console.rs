@@ -11,7 +11,7 @@ pub fn print(r: &Report) {
     let c = &d.counts;
 
     println!();
-    println!("== adquick {} – {} ==", r.tool_version, d.dns_name);
+    println!("== Woodpecker {} – {} ==", r.tool_version, d.dns_name);
     println!(
         "NetBIOS: {}   DC: {}   Erfasst: {}   als: {}",
         d.netbios_name.as_deref().unwrap_or("?"),

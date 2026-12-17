@@ -191,7 +191,7 @@ fn prompt_line(prompt: &str) -> Result<String> {
     Ok(s.trim().to_owned())
 }
 
-/// adquick_<domain>_<YYYY-MM-DD>.<ext> (UTC date of collection).
+/// Woodpecker_<domain>_<YYYY-MM-DD>.<ext> (UTC date of collection).
 pub fn output_path(dir: &Path, snap: &Snapshot, ext: &str) -> PathBuf {
     let domain: String = snap
         .domain
@@ -200,7 +200,7 @@ pub fn output_path(dir: &Path, snap: &Snapshot, ext: &str) -> PathBuf {
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
         .collect();
     dir.join(format!(
-        "adquick_{domain}_{}.{ext}",
+        "Woodpecker_{domain}_{}.{ext}",
         format_date(snap.collected_at)
     ))
 }

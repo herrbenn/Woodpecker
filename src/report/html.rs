@@ -130,7 +130,7 @@ pub fn render(r: &Report) -> String {
     render_environment(&mut h, r);
 
     h.push_str(&format!(
-        "<footer>Erstellt mit adquick {} am {}. Rein lesende Prüfung: Es wurden keine Änderungen im Active Directory vorgenommen, keine Kennwörter ausprobiert und keine Kerberos-Tickets angefordert. Der Bericht enthält vertrauliche Informationen über die IT-Infrastruktur.</footer>\n",
+        "<footer>Erstellt mit Woodpecker {} am {}. Rein lesende Prüfung: Es wurden keine Änderungen im Active Directory vorgenommen, keine Kennwörter ausprobiert und keine Kerberos-Tickets angefordert. Der Bericht enthält vertrauliche Informationen über die IT-Infrastruktur.</footer>\n",
         esc(&r.tool_version),
         esc(&format_datetime(r.generated_at))
     ));

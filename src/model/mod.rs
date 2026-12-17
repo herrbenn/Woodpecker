@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn snapshot_file_roundtrip_and_version_check() {
-        let dir = std::env::temp_dir().join(format!("adquick-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("Woodpecker-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("snap.json");
         let mut s = sample_snapshot();

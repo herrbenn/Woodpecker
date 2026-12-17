@@ -1,4 +1,4 @@
-# adquick – Architektur
+# Woodpecker – Architektur
 
 ## Grundprinzipien
 
@@ -87,7 +87,7 @@ Bewusst **nicht** verwendet: chrono/time (eigene 40 Zeilen Datumscode), DNS-Reso
 - SPN: `ldap/<dnsHostName aus rootDSE>`. Deshalb verbindet das Tool zuerst anonym, liest rootDSE und bindet dann mit dem echten DC-FQDN (eine IP oder ein Alias würde Kerberos brechen).
 - Kein NTLM-Fallback. Falls nötig: `--simple-bind`.
 
-**Linux:** keine Zielplattform (adquick ist Windows-only). Linux dient höchstens als Buildhost für den Cross-Compile nach Windows.
+**Linux:** keine Zielplattform (Woodpecker ist Windows-only). Linux dient höchstens als Buildhost für den Cross-Compile nach Windows.
 
 **Fallback Simple Bind:** nur über LDAPS (erzwungen), Benutzer per `--user`/Prompt, Kennwort immer per Prompt ohne Echo, nie in CLI, Config oder Log. Leeres Kennwort wird abgelehnt (wäre sonst ein anonymer Bind).
 

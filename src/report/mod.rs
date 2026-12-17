@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn json_file_roundtrip() {
         let r = report_with_asrep();
-        let dir = std::env::temp_dir().join(format!("adquick-report-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("Woodpecker-report-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("r.json");
         r.save_json(&path).unwrap();

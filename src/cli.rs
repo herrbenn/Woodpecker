@@ -7,7 +7,7 @@ use clap::Parser;
 /// Ohne Argumente: Domäne des angemeldeten Benutzers, DC automatisch,
 /// Kerberos mit dem aktuellen Anmeldekontext.
 #[derive(Debug, Default, Parser)]
-#[command(name = "adquick", version)]
+#[command(name = "Woodpecker", version)]
 pub struct Cli {
     /// Pfad zur config.toml (Standard: config.toml neben der Binary, falls vorhanden)
     #[arg(long, value_name = "DATEI")]
