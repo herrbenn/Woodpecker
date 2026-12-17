@@ -109,34 +109,41 @@ fn connect_first(
 }
 
 fn probe(host: &str, domain: &str, settings: &Settings) -> Result<(AdConnection, RootDse)> {
-    let plain = AdConnection::connect(&options(host, false, settings))
-        .and_then(|mut c| c.read_root_dse().map(|r| (c, r)));
-    // The plain rootDSE is unauthenticated: never let it pick a host outside
-    // the target domain (LDAPS target, Kerberos SPN, GC connection).
-    if let Ok((_, root)) = &plain {
-        if !host_in_domain(&root.dns_host_name, domain) {
-            return Err(AdqError::Discovery(format!(
+    // rootDSE is read before bind: never let it pick a host outside the
+    // target domain (LDAPS target, Kerberos SPN, GC connection).
+    let check = |root: &RootDse| -> Result<()> {
+        if host_in_domain(&root.dns_host_name, domain) {
+            Ok(())
+        } else {
+            Err(AdqError::Discovery(format!(
                 "DC meldet Namen {} außerhalb der Domäne {domain}; abgebrochen",
                 root.dns_host_name
-            )));
+            )))
         }
+    };
+    let plain = AdConnection::connect(&options(host, false, settings))
+        .and_then(|mut c| c.read_root_dse().map(|r| (c, r)));
+    if let Ok((_, root)) = &plain {
+        check(root)?;
     }
-    match plain {
-        Ok((c, root)) if !settings.ldaps => Ok((c, root)),
+    let (conn, root) = match plain {
+        Ok((c, root)) if !settings.ldaps => (c, root),
         Ok((c, root)) => {
             drop(c);
             let mut tls = AdConnection::connect(&options(&root.dns_host_name, true, settings))?;
             let root = tls.read_root_dse()?;
-            Ok((tls, root))
+            (tls, root)
         }
         // 389 blocked but LDAPS requested: try LDAPS directly.
         Err(_) if settings.ldaps => {
             let mut tls = AdConnection::connect(&options(host, true, settings))?;
             let root = tls.read_root_dse()?;
-            Ok((tls, root))
+            (tls, root)
         }
-        Err(e) => Err(e),
-    }
+        Err(e) => return Err(e),
+    };
+    check(&root)?;
+    Ok((conn, root))
 }
 
 /// Strict DNS name check first: the host ends up in an ldap(s):// URL, so

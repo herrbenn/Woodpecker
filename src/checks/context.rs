@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::config::Thresholds;
+use crate::model::flags::trust_attributes;
 use crate::model::sid::well_known as wk;
 use crate::model::time::days_between;
 use crate::model::{Account, Group, Sid, Snapshot};
@@ -327,6 +328,22 @@ impl<'a> Context<'a> {
 
     pub fn is_sdprop_protected_group(&self, group_idx: usize) -> bool {
         self.sdprop_groups.contains(&group_idx)
+    }
+
+    /// Domain SIDs known to be in this forest: own domain, the root (from the
+    /// GC) and within-forest trust partners. Forest-root groups (Enterprise
+    /// Admins …) are only accepted by RID under these, never from other forests.
+    pub fn forest_domain_sids(&self) -> Vec<Sid> {
+        let s = self.snap;
+        let mut v = vec![s.domain.sid.clone()];
+        v.extend(s.forest.root_domain_sid.clone());
+        v.extend(
+            s.trusts
+                .iter()
+                .filter(|t| t.attributes & trust_attributes::WITHIN_FOREST != 0)
+                .filter_map(|t| t.sid.clone()),
+        );
+        v
     }
 
     /// Whole days between `ts` and the collection time.

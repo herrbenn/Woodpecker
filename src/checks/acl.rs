@@ -42,6 +42,7 @@ pub mod guids {
 pub struct Principals {
     names: HashMap<Sid, String>,
     tier0: HashSet<Sid>,
+    forest_domains: Vec<Sid>,
 }
 
 impl Principals {
@@ -94,7 +95,11 @@ impl Principals {
                 .filter(|a| a.is_domain_controller())
                 .map(|a| a.sid.clone()),
         );
-        Self { names, tier0 }
+        Self {
+            names,
+            tier0,
+            forest_domains: ctx.forest_domain_sids(),
+        }
     }
 
     pub fn name(&self, sid: &Sid) -> String {
@@ -104,14 +109,15 @@ impl Principals {
     /// Privileged by default or by (transitive) membership in a privileged group.
     pub fn is_tier0(&self, sid: &Sid) -> bool {
         // Forest-root groups (Enterprise RODCs 498, Schema Admins 518, Enterprise
-        // Admins 519, Enterprise Key Admins 527) carry root-domain SIDs that a
-        // child domain cannot resolve, so they are matched by RID.
-        self.tier0.contains(sid) || (is_domain_sid(sid) && matches!(sid.rid(), Some(498 | 518 | 519 | 527)))
+        // Admins 519, Enterprise Key Admins 527) may not be in the snapshot,
+        // so they are matched by RID – but only under domains of this forest.
+        self.tier0.contains(sid) || forest_rid(&self.forest_domains, sid, &[498, 518, 519, 527])
     }
 }
 
-fn is_domain_sid(sid: &Sid) -> bool {
-    sid.to_string().starts_with("S-1-5-21-")
+/// `sid` is `<domain>-<rid>` with `rid` in `rids` and `<domain>` in `domains`.
+fn forest_rid(domains: &[Sid], sid: &Sid, rids: &[u32]) -> bool {
+    sid.rid().is_some_and(|r| rids.contains(&r)) && sid.parent().is_some_and(|d| domains.contains(&d))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,7 +266,7 @@ const NOT_READ: &str = "Security Descriptors nicht erfasst (Snapshot vor Version
                         fehlende Leserechte, siehe Hinweise zur Datenerfassung).";
 
 /// Common evaluation of dangerous rights for non-Tier-0 principals.
-fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], severity: Severity) -> Outcome {
+fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut severity: Severity) -> Outcome {
     let p = Principals::new(ctx);
     let mut affected = Vec::new();
     let mut read = 0usize;
@@ -275,6 +281,14 @@ fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], severity: Severi
             }
         };
         read += 1;
+        if sd.has_null_dacl() {
+            severity = Severity::Critical;
+            affected.push(AffectedObject::new(
+                "Everyone",
+                t.dn.clone(),
+                format!("auf {}: NULL-DACL – Vollzugriff für alle", t.name),
+            ));
+        }
         let mut grants: BTreeMap<Sid, (BTreeSet<&str>, bool)> = BTreeMap::new();
         for ace in sd.allow_aces() {
             let Some(sid) = &ace.sid else { continue };
@@ -355,7 +369,7 @@ fn default_replicator(ctx: &Context<'_>, sid: &Sid) -> bool {
         || [wk::RID_DOMAIN_ADMINS, wk::RID_DOMAIN_CONTROLLERS, wk::RID_READONLY_DOMAIN_CONTROLLERS]
             .iter()
             .any(|&rid| *sid == d.with_rid(rid))
-        || (is_domain_sid(sid) && matches!(sid.rid(), Some(498 | 519)))
+        || forest_rid(&ctx.forest_domain_sids(), sid, &[498, 519])
 }
 
 impl Check for DcSync {
@@ -371,6 +385,13 @@ impl Check for DcSync {
             Ok(sd) => sd,
             Err(e) => return Outcome::NotApplicable(format!("Security Descriptor der Domäne nicht auswertbar: {e}")),
         };
+        if sd.has_null_dacl() {
+            return Outcome::Finding {
+                severity: Severity::Critical,
+                summary: "Das Domänenobjekt hat eine NULL-DACL: jeder kann per DCSync alle Kennwort-Hashes abrufen.".into(),
+                affected: vec![AffectedObject::new("Everyone", wk::everyone().to_string(), "NULL-DACL")],
+            };
+        }
         // sid → (Get-Changes, Get-Changes-All)
         let mut rights: BTreeMap<&Sid, (bool, bool)> = BTreeMap::new();
         for ace in sd.allow_aces() {
@@ -521,11 +542,12 @@ impl Check for PrivilegedObjectOwners {
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         let p = Principals::new(ctx);
         let d = &ctx.snap.domain.sid;
+        let forest = ctx.forest_domain_sids();
         let expected = |s: &Sid| {
             *s == wk::local_system()
                 || *s == wk::builtin(wk::BUILTIN_ADMINISTRATORS)
                 || *s == d.with_rid(wk::RID_DOMAIN_ADMINS)
-                || (is_domain_sid(s) && s.rid() == Some(wk::RID_ENTERPRISE_ADMINS))
+                || forest_rid(&forest, s, &[wk::RID_ENTERPRISE_ADMINS])
         };
         let mut targets = vec![domain_root(ctx), admin_sd_holder(ctx)];
         targets.extend(privileged_objects(ctx));
@@ -592,6 +614,42 @@ mod tests {
             Outcome::Finding { severity, affected, .. } => (severity, affected),
             other => panic!("Befund erwartet: {other:?}"),
         }
+    }
+
+    #[test]
+    fn null_dacl_is_critical() {
+        let mut snap = base();
+        let mut b = build::sd(&da(), &[]);
+        b[16..20].copy_from_slice(&0u32.to_le_bytes()); // DACL offset 0, SE_DACL_PRESENT stays set
+        snap.domain.security_descriptor = Some(Bytes(b));
+        let (sev, aff) = finding(run(&DomainRootRights, &snap));
+        assert_eq!(sev, Severity::Critical);
+        assert_eq!(aff[0].name, "Everyone");
+        let (sev, _) = finding(run(&DcSync, &snap));
+        assert_eq!(sev, Severity::Critical);
+    }
+
+    #[test]
+    fn forest_root_rids_only_from_own_forest() {
+        let mut snap = base();
+        let parent: Sid = "S-1-5-21-7-8-9".parse().unwrap();
+        snap.trusts.push(crate::model::Trust {
+            partner: "root.example".into(),
+            flat_name: None,
+            direction: 3,
+            trust_type: 2,
+            attributes: crate::model::flags::trust_attributes::WITHIN_FOREST,
+            sid: Some(parent.clone()),
+            when_created: None,
+        });
+        let t = Thresholds::default();
+        let ctx = Context::new(&snap, &t);
+        let p = Principals::new(&ctx);
+        assert!(p.is_tier0(&dom_sid().with_rid(wk::RID_ENTERPRISE_ADMINS)));
+        assert!(p.is_tier0(&parent.with_rid(wk::RID_ENTERPRISE_ADMINS)));
+        // Enterprise Admins of a trusted foreign forest are not Tier 0 here.
+        let foreign: Sid = "S-1-5-21-9-9-9-519".parse().unwrap();
+        assert!(!p.is_tier0(&foreign));
     }
 
     #[test]

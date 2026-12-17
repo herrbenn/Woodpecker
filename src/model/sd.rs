@@ -190,7 +190,13 @@ impl SecurityDescriptor {
         })
     }
 
-    /// Effective allow ACEs of the DACL (empty if there is none).
+    /// SE_DACL_PRESENT without an ACL: NULL DACL, everyone has full access.
+    /// (DACL absent because it was not returned → SE_DACL_PRESENT is unset.)
+    pub fn has_null_dacl(&self) -> bool {
+        self.control & SE_DACL_PRESENT != 0 && self.dacl.is_none()
+    }
+
+    /// Effective allow ACEs of the DACL (empty if there is none; see `has_null_dacl`).
     pub fn allow_aces(&self) -> impl Iterator<Item = &Ace> {
         self.dacl
             .iter()
