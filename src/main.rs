@@ -1,3 +1,4 @@
+use std::io::IsTerminal as _;
 use std::process::ExitCode;
 
 use anyhow::Context as _;
@@ -12,13 +13,23 @@ use adquick::model::time::now_unix;
 use adquick::report;
 
 fn main() -> ExitCode {
-    match run() {
+    let code = match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Fehler: {e:#}");
             ExitCode::FAILURE
         }
+    };
+    // Double-click start (no arguments, interactive console): keep the window
+    // open so the result is readable. Scripts redirect stdin and are not affected.
+    // shortcut: a bare `adquick` in a terminal also waits for Enter; detecting the
+    // Explorer launch exactly needs GetConsoleProcessList (unsafe FFI, forbidden here).
+    if std::env::args_os().len() == 1 && std::io::stdin().is_terminal() {
+        eprintln!();
+        eprintln!("Enter drücken zum Beenden …");
+        let _ = std::io::stdin().read_line(&mut String::new());
     }
+    code
 }
 
 fn run() -> anyhow::Result<()> {
