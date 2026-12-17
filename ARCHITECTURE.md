@@ -87,7 +87,7 @@ Bewusst **nicht** verwendet: chrono/time (eigene 40 Zeilen Datumscode), DNS-Reso
 - SPN: `ldap/<dnsHostName aus rootDSE>`. Deshalb verbindet das Tool zuerst anonym, liest rootDSE und bindet dann mit dem echten DC-FQDN (eine IP oder ein Alias würde Kerberos brechen).
 - Kein NTLM-Fallback. Falls nötig: `--simple-bind`.
 
-**Linux:** gleicher Code, cross-krb5 nutzt MIT-krb5 (Ticket per `kinit`). Build braucht clang + libkrb5-dev. Ohne Feature `kerberos` nur Simple Bind.
+**Linux:** keine Zielplattform (adquick ist Windows-only). Linux dient höchstens als Buildhost für den Cross-Compile nach Windows.
 
 **Fallback Simple Bind:** nur über LDAPS (erzwungen), Benutzer per `--user`/Prompt, Kennwort immer per Prompt ohne Echo, nie in CLI, Config oder Log. Leeres Kennwort wird abgelehnt (wäre sonst ein anonymer Bind).
 
@@ -101,7 +101,7 @@ Bewusst **nicht** verwendet: chrono/time (eigene 40 Zeilen Datumscode), DNS-Reso
 | M2 | Check-Trait, Registry, Kontext-Indizes (rekursive Mitgliedschaft inkl. primaryGroupID), Checks PRIV-001…005, KRB-001…003, HYG-001, JSON-Report, Kategorie-Scores, Konsolenfazit | erledigt |
 | M3 | Restliche Nicht-ACL-Checks (Delegation, Enc-Types, Hygiene, Domänenkonfiguration, LAPS-Abdeckung, Trusts), Scoring, HTML-Report | erledigt |
 | M4 | SD-Flags-Sammelabfrage (adminCount=1, Gruppen, Domain-Root, AdminSDHolder), SD/ACE-Parser, DCSync, gefährliche Rechte, Owner-Check, RBCD-Auswertung | erledigt |
-| M5 | Härtung: Enterprise/Schema Admins aus Root-Domäne (Child-Domänen), Linux-Test, Release-Doku | erledigt bis auf Linux-Test gegen echtes AD |
+| M5 | Härtung: Enterprise/Schema Admins aus Root-Domäne (Child-Domänen), Release-Doku (Linux entfällt, Windows-only) | erledigt |
 
 ## Unsicherheiten (AD-Interna)
 
@@ -131,7 +131,7 @@ Umsetzung und Unsicherheiten M5:
 - Nur mit Kerberos: Beim Simple Bind wird das Kennwort nach dem ersten Bind verworfen und nicht erneut abgefragt.
 - Unsicher: Kerberos-Bind am GC-Port mit SPN `ldap/<dc-fqdn>` (ldap3 nutzt fest den Dienst „ldap“). Das sollte funktionieren, weil beide SPNs auf dem DC-Computerkonto liegen; in einer echten Child-Domäne prüfen.
 - adminCount liegt nicht im Partial Attribute Set des GC; die Root-Gruppen haben im Snapshot daher adminCount = false (für die Checks unerheblich). Security Descriptors der Root-Gruppen werden nicht gelesen.
-- Linux: Code und Bauanleitung vorhanden, aber nicht gegen ein echtes AD getestet. Unter Windows (GNU-Toolchain, Rust 1.100) sind `cargo test`, beide Clippy-Varianten und der Release-Build grün.
+- Unter Windows (GNU-Toolchain, Rust 1.100) sind `cargo test`, beide Clippy-Varianten und der Release-Build grün.
 
 Unsicherheiten M3:
 - Supportende-Daten der Betriebssysteme (HYG-006) sind fest im Code hinterlegt und müssen bei neuen Versionen gepflegt werden. ESU-Verträge sind aus dem AD nicht erkennbar.

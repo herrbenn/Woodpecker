@@ -6,7 +6,7 @@ Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert k
 Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 30 Checks, HTML-Report `adquick_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
-Offen: Test der Linux-Binary gegen ein echtes AD, siehe [ARCHITECTURE.md](ARCHITECTURE.md).
+Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | ID | Check |
 |---|---|
@@ -101,13 +101,6 @@ cargo build --release --target x86_64-pc-windows-gnu
 
 Der Kerberos-Teil (SSPI) wird dabei für Windows gebaut; auf dem Linux-Buildhost ist kein krb5 nötig.
 
-### Linux-Binary
-
-```bash
-sudo apt install clang libclang-dev libkrb5-dev pkg-config libssl-dev
-cargo build --release                         # mit Kerberos (vorher: kinit user@CORP.EXAMPLE)
-cargo build --release --no-default-features   # ohne Kerberos, nur --simple-bind über LDAPS
-```
 
 ## Tests
 

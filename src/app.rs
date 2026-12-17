@@ -94,7 +94,7 @@ fn connect_first(
 ) -> Result<(AdConnection, RootDse)> {
     let mut errors = Vec::new();
     for host in &target.candidates {
-        match probe(host, settings) {
+        match probe(host, &target.domain, settings) {
             Ok(v) => return Ok(v),
             Err(e) => {
                 progress(&format!("  {host}: {e}"));
@@ -108,9 +108,19 @@ fn connect_first(
     )))
 }
 
-fn probe(host: &str, settings: &Settings) -> Result<(AdConnection, RootDse)> {
+fn probe(host: &str, domain: &str, settings: &Settings) -> Result<(AdConnection, RootDse)> {
     let plain = AdConnection::connect(&options(host, false, settings))
         .and_then(|mut c| c.read_root_dse().map(|r| (c, r)));
+    // The plain rootDSE is unauthenticated: never let it pick a host outside
+    // the target domain (LDAPS target, Kerberos SPN, GC connection).
+    if let Ok((_, root)) = &plain {
+        if !host_in_domain(&root.dns_host_name, domain) {
+            return Err(AdqError::Discovery(format!(
+                "DC meldet Namen {} außerhalb der Domäne {domain}; abgebrochen",
+                root.dns_host_name
+            )));
+        }
+    }
     match plain {
         Ok((c, root)) if !settings.ldaps => Ok((c, root)),
         Ok((c, root)) => {
@@ -127,6 +137,11 @@ fn probe(host: &str, settings: &Settings) -> Result<(AdConnection, RootDse)> {
         }
         Err(e) => Err(e),
     }
+}
+
+fn host_in_domain(host: &str, domain: &str) -> bool {
+    let (h, d) = (host.to_ascii_lowercase(), domain.trim_end_matches('.').to_ascii_lowercase());
+    !d.is_empty() && h.trim_end_matches('.').ends_with(&format!(".{d}"))
 }
 
 fn credentials(settings: &Settings) -> Result<Credentials> {
@@ -168,4 +183,19 @@ pub fn output_path(dir: &Path, snap: &Snapshot, ext: &str) -> PathBuf {
         "adquick_{domain}_{}.{ext}",
         format_date(snap.collected_at)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_in_domain;
+
+    #[test]
+    fn dc_name_must_be_in_target_domain() {
+        assert!(host_in_domain("dc01.corp.example", "corp.example"));
+        assert!(host_in_domain("DC01.Corp.Example.", "corp.example"));
+        assert!(!host_in_domain("evil.example", "corp.example"));
+        assert!(!host_in_domain("dc01.evilcorp.example", "corp.example"));
+        assert!(!host_in_domain("corp.example", "corp.example"));
+        assert!(!host_in_domain("dc01.corp.example", ""));
+    }
 }

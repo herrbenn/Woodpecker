@@ -9,8 +9,7 @@ publish = false
 
 [features]
 default = ["kerberos"]
-# Kerberos bind with the current logon session (SSPI on Windows, GSSAPI/krb5 on Linux).
-# On Linux this needs clang + libkrb5-dev at build time. Build with
+# Kerberos bind with the current logon session (SSPI). Build with
 # `--no-default-features` to get a simple-bind-only binary.
 kerberos = ["ldap3/gssapi"]
 
