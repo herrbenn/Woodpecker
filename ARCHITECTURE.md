@@ -1,0 +1,148 @@
+# adquick – Architektur
+
+## Grundprinzipien
+
+1. **Nur lesen.** Der `Directory`-Trait hat nur `search`. Es gibt keinen Aufruf von add/modify/delete/modifydn.
+2. **Einmal sammeln, offline auswerten.** Der Collector erzeugt einen `Snapshot`. Checks lesen nur den Snapshot.
+3. **Testbar ohne AD.** Parser und Collector laufen in Tests gegen ein In-Memory-`FakeDirectory`.
+
+## Datenfluss
+
+```text
+CLI/config.toml ─► Settings
+                     │
+discovery ──► connect (389, anonymer rootDSE) ──► bind (Kerberos | Simple/LDAPS)
+                     │
+collector ── Directory::search (paged) ──► RawEntry ──► parse ──► Snapshot ──► (optional) snapshot.json
+                                                                     │
+                                              checks (M2+, reine Funktionen) ──► Findings
+                                                                     │
+                                              report (M2/M3) ──► .json / .html / Konsole
+```
+
+## Module
+
+| Modul | Aufgabe |
+|---|---|
+| `cli` | clap-Argumente |
+| `config` | `config.toml` (neben der Binary oder `--config`), Merge mit CLI, Schwellenwerte |
+| `ldap::discovery` | Domäne aus `--domain` / `USERDNSDOMAIN` / krb5.conf; DC-Kandidaten aus `--server` / `LOGONSERVER` / Domänenname |
+| `ldap::conn` | ldap3-Verbindung, Bind, paged Search, SD-Flags-Control, Who-am-I |
+| `ldap::entry` | `RawEntry`: bibliotheksunabhängig, Attributnamen case-insensitive, alle Werte als Bytes, Range-Parsing |
+| `ldap::rootdse` | Naming Contexts, DC-FQDN, Functional Levels |
+| `collector` | Sammelabfragen, Range Retrieval (> 1500 Mitglieder), Warnungen statt Abbruch bei optionalen Teilen |
+| `collector::parse` | `RawEntry` → Modell, reine Funktionen |
+| `model` | `Snapshot`, `Account`, `Group`, `Trust`, `PasswordPolicy`, `Sid`, Zeit- und Flag-Konstanten |
+| `checks` (M2) | `trait Check`, Registry, `Finding` |
+| `report` (M2/M3) | JSON, HTML, Konsole |
+| `security` (M4) | Security-Descriptor-/ACE-Parser, Extended-Rights-GUIDs |
+
+### Geplante Check-Schnittstelle (M2)
+
+```rust
+pub trait Check: Sync {
+    fn id(&self) -> &'static str;            // z. B. "PRIV-001"
+    fn title(&self) -> &'static str;
+    fn category(&self) -> Category;          // Privilegiert, Kerberos, Hygiene, Domäne, ACL
+    fn run(&self, ctx: &Context) -> Vec<Finding>;
+}
+// Context = &Snapshot + vorberechnete Indizes (SID→Objekt, DN→Objekt,
+// rekursive Gruppenmitgliedschaft, Menge privilegierter Principals) + Thresholds.
+pub fn registry() -> Vec<Box<dyn Check>>;   // neue Checks: eine Datei + eine Zeile hier
+```
+
+`Finding` enthält ID, Titel, Kategorie, Schweregrad, Befund, betroffene Objekte, Begründung, Empfehlung, Referenz.
+
+### Phase 2 (nur vorgesehen)
+
+- **SYSVOL/GPP**: neuer Collector `collector::sysvol` (SMB-Lesezugriff) befüllt neues Snapshot-Feld `sysvol: Option<SysvolData>` (`#[serde(default)]`, alte Snapshots bleiben lesbar).
+- **GPO-Rechte/Links**: zusätzliche Sammelabfrage `(objectClass=groupPolicyContainer)` + `gPLink` an OUs; SD-Parser aus M4 wiederverwenden.
+- **AD CS**: Abfrage `CN=Public Key Services,CN=Services,<config>` (Templates, Enrollment Services); Checks ESC1–ESC8 als normale `Check`-Implementierungen.
+
+## Datenmodell (Snapshot-JSON, Formatversion 1)
+
+- Zeiten: Unix-Sekunden UTC. Altersberechnungen nutzen `collected_at`, nicht „jetzt“ → reproduzierbar offline.
+- SIDs als String (`S-1-5-21-…`), Binärdaten (Security Descriptors) als Hex.
+- `warnings`: nicht fatale Probleme (fehlende Rechte, nicht vorhandene Container).
+
+## Abhängigkeiten
+
+| Crate | Grund |
+|---|---|
+| `ldap3` (sync, tls-native, gssapi) | Einziger ausgereifter LDAP-Client in Rust; paged Search, Raw-Controls, SASL GSSAPI mit Sealing und Channel Binding |
+| `serde`, `serde_json` | Snapshot und JSON-Report |
+| `thiserror` | Fehlertyp der Bibliothek |
+| `anyhow` | Fehlerkontext nur in `main` |
+| `clap` (derive, minimale Features) | CLI mit Hilfe-Text; Alternative `lexopt` spart wenig, kostet Komfort |
+| `toml` (nur parse) | `config.toml` |
+| `rpassword` | Kennwortabfrage ohne Echo (Windows-Konsole + Unix) |
+
+Bewusst **nicht** verwendet: chrono/time (eigene 40 Zeilen Datumscode), DNS-Resolver (Domänenname löst auf DCs auf; DC-FQDN kommt aus rootDSE), Template-Engine (HTML per `write!` mit Escaping), base64/hex (eigene Hilfsfunktion).
+
+## Authentifizierung
+
+**Windows (Standard):** ldap3-Feature `gssapi` → `cross-krb5` → SSPI-Paket „Kerberos“ mit dem Ticket der aktuellen Anmeldesitzung. Geprüft im Quelltext (ldap3 0.12.1, cross-krb5 0.4): `AcquireCredentialsHandleW("Kerberos")`, `ISC_REQ_CONFIDENTIALITY | ISC_REQ_MUTUAL_AUTH`.
+- Port 389: SASL-Sicherheitsschicht „privacy“ (Verschlüsselung) → erfüllt „LDAP server signing requirements = Require signing“.
+- LDAPS: Channel-Binding-Token `tls-server-end-point` → erfüllt „LDAP server channel binding token requirements = Always“.
+- SPN: `ldap/<dnsHostName aus rootDSE>`. Deshalb verbindet das Tool zuerst anonym, liest rootDSE und bindet dann mit dem echten DC-FQDN (eine IP oder ein Alias würde Kerberos brechen).
+- Kein NTLM-Fallback. Falls nötig: `--simple-bind`.
+
+**Linux:** gleicher Code, cross-krb5 nutzt MIT-krb5 (Ticket per `kinit`). Build braucht clang + libkrb5-dev. Ohne Feature `kerberos` nur Simple Bind.
+
+**Fallback Simple Bind:** nur über LDAPS (erzwungen), Benutzer per `--user`/Prompt, Kennwort immer per Prompt ohne Echo, nie in CLI, Config oder Log. Leeres Kennwort wird abgelehnt (wäre sonst ein anonymer Bind).
+
+**Alternative, falls ldap3/gssapi irgendwo scheitert:** `windows`-Crate direkt mit SSPI „Negotiate“ + eigener SASL-GSS-SPNEGO-Bind. Mehr Code, aber mit NTLM-Fallback. Derzeit nicht nötig.
+
+## Meilensteine
+
+| | Inhalt | Status |
+|---|---|---|
+| M1 | CLI, Config, Discovery, Verbindung, Kerberos/Simple Bind, rootDSE, Sammeln von Domäne, Konten, Gruppen (inkl. Range), FSPs, Trusts, FGPPs, Papierkorb, LAPS-Schema; Snapshot speichern/laden | erledigt |
+| M2 | Check-Trait, Registry, Kontext-Indizes (rekursive Mitgliedschaft inkl. primaryGroupID), Checks PRIV-001…005, KRB-001…003, HYG-001, JSON-Report, Kategorie-Scores, Konsolenfazit | erledigt |
+| M3 | Restliche Nicht-ACL-Checks (Delegation, Enc-Types, Hygiene, Domänenkonfiguration, LAPS-Abdeckung, Trusts), Scoring, HTML-Report | erledigt |
+| M4 | SD-Flags-Sammelabfrage (adminCount=1, Gruppen, Domain-Root, AdminSDHolder), SD/ACE-Parser, DCSync, gefährliche Rechte, Owner-Check, RBCD-Auswertung | erledigt |
+| M5 | Härtung: Enterprise/Schema Admins aus Root-Domäne (Child-Domänen), Linux-Test, Release-Doku | erledigt bis auf Linux-Test gegen echtes AD |
+
+## Unsicherheiten (AD-Interna)
+
+Sicher (MS-ADTS/MS-DTYP/MS-KILE): UAC-Flags, sAMAccountType-Werte, groupType, pwdProperties, trustAttributes, SID-Format, FILETIME, SD-Flags-OID, Range-Retrieval-Format, rootDSE-Attribute.
+
+Ziemlich sicher, bitte im ersten Kundenlauf gegenprüfen:
+- AD-Papierkorb: `msDS-EnabledFeatureBL` am Objekt `CN=Recycle Bin Feature,CN=Optional Features,…` ist bei aktiviertem Papierkorb gefüllt.
+- `msLAPS-PasswordExpirationTime` hat wie `ms-Mcs-AdmPwdExpirationTime` FILETIME-Format (Integer8).
+- Functional-Level-Wert 10 = Windows Server 2025 (8 und 9 sind unbelegt).
+- objectClass des dMSA (Server 2025): `msDS-DelegatedManagedServiceAccount`.
+- `maxPwdAge = 0` bedeutet in der GPO „läuft nie ab“; im Modell wird 0 als `Seconds(0)` gespeichert, die Interpretation erfolgt im Check (M3).
+
+ANSSI-Referenzen in den Checks (bitte gegen die aktuelle ANSSI-Liste prüfen): `vuln1_privileged_members`,
+`vuln1_krbtgt`, `vuln1_spn_priv`, `vuln1_kerberos_properties_preauth_priv`, `vuln2_kerberos_properties_preauth`.
+Weitere ANSSI-IDs habe ich bewusst weggelassen, weil ich mir bei der genauen Bezeichnung nicht sicher bin.
+
+Schweregrad-Regeln M2 (eigene Festlegung, anpassbar): Operator-Gruppen/Schema Admins nicht leer → Mittel;
+> 5 aktive Domain Admins → Mittel, > 10 → Hoch; krbtgt > 180 Tage → Mittel, > 540 Tage → Hoch;
+AS-REP oder PASSWD_NOTREQD bei privilegiertem Konto → eine Stufe höher. Score je Kategorie:
+100 − (Kritisch 40, Hoch 20, Mittel 10, Niedrig 3, Info 0) je Befund, minimal 0.
+
+Bekannte Lücke M1: In einer Child-Domäne liegen Enterprise Admins/Schema Admins in der Root-Domäne. Lösung in M5 über Global Catalog (Port 3268, `member` universaler Gruppen wird repliziert).
+
+Umsetzung und Unsicherheiten M5:
+- Nur in einer Child-Domäne baut `app` nach dem Sammeln eine zweite Verbindung zum selben DC auf Port 3268/3269 auf. Gelesen werden objectSid der Root-Domäne (`forest.root_domain_sid`) und die Gruppen mit RID 519/518, die an `snapshot.groups` angehängt werden. Damit lösen PRIV-001 (Mitglieder), PRIV-004 (verwaistes adminCount) und die Tier-0-Erkennung der ACL-Checks diese Gruppen auf. Mitglieder aus der Root-Domäne erscheinen als nicht auflösbare DNs.
+- Annahme: Der DC ist Global Catalog (in kleinen Gesamtstrukturen üblich). Sonst schlägt die Verbindung fehl, und es erscheint ein Hinweis mit `--server`. Kein SRV-Lookup nach `_gc._tcp`.
+- Nur mit Kerberos: Beim Simple Bind wird das Kennwort nach dem ersten Bind verworfen und nicht erneut abgefragt.
+- Unsicher: Kerberos-Bind am GC-Port mit SPN `ldap/<dc-fqdn>` (ldap3 nutzt fest den Dienst „ldap“). Das sollte funktionieren, weil beide SPNs auf dem DC-Computerkonto liegen; in einer echten Child-Domäne prüfen.
+- adminCount liegt nicht im Partial Attribute Set des GC; die Root-Gruppen haben im Snapshot daher adminCount = false (für die Checks unerheblich). Security Descriptors der Root-Gruppen werden nicht gelesen.
+- Linux: Code und Bauanleitung vorhanden, aber nicht gegen ein echtes AD getestet. Unter Windows (GNU-Toolchain, Rust 1.100) sind `cargo test`, beide Clippy-Varianten und der Release-Build grün.
+
+Unsicherheiten M3:
+- Supportende-Daten der Betriebssysteme (HYG-006) sind fest im Code hinterlegt und müssen bei neuen Versionen gepflegt werden. ESU-Verträge sind aus dem AD nicht erkennbar.
+- Trust-Richtung (DOM-007): SID-Filterung schützt die vertrauende Seite. Daher werden nur Trusts mit OUTBOUND-Anteil (diese Domäne vertraut dem Partner) bewertet. Die Semantik von trustDirection aus Sicht des lokalen TDO ist gegen eine Testumgebung zu verifizieren.
+- LAPS-Abdeckung (DOM-006) basiert auf den Ablaufzeit-Attributen. Sind diese für das Prüfkonto nicht lesbar, erscheinen Computer fälschlich ohne LAPS.
+- RBCD (KRB-006) meldet bisher nur das Vorhandensein von msDS-AllowedToActOnBehalfOfOtherIdentity. Die berechtigten Prinzipale löst der SD-Parser in M4 auf.
+
+Umsetzung und Unsicherheiten M4:
+- Erfasst werden Owner und DACL (SD-Flags 0x5) von Domain-Root und AdminSDHolder (je eine Base-Abfrage) sowie in einer Sammelabfrage aller Objekte mit adminCount=1, aller DCs/RODCs, von Group Policy Creator Owners und DnsAdmins. Mitglieder nur dieser beiden Gruppen haben kein adminCount; ihre Konten werden nicht geprüft.
+- Ausgewertet werden nur wirksame Allow-ACEs (nicht INHERIT_ONLY). Deny-ACEs werden ignoriert. Ein gemeldetes Recht kann also durch ein Deny aufgehoben sein (selten, dann False Positive).
+- Property-Sets (z. B. „Public Information“) und Rechte über die Gruppenmitgliedschaft des Prinzipals in nicht privilegierten Gruppen werden nicht aufgelöst. Gemeldet wird der direkt eingetragene Principal.
+- Als privilegiert (Tier 0) gelten SYSTEM, Enterprise DCs, SELF, CREATOR OWNER, Administrators, Domain Admins, DCs, RODCs, Key Admins, alle Mitglieder und verschachtelten Gruppen der privilegierten Gruppen, alle DC-Konten sowie SIDs mit RID 498/518/519/527 aus beliebigen Domänen (Root-Gruppen, in Child-Domänen nicht auflösbar).
+- Die verwendeten GUIDs (DS-Replication-Get-Changes(-All), User-Force-Change-Password, member, servicePrincipalName, msDS-KeyCredentialLink, msDS-AllowedToActOnBehalfOfOtherIdentity, gPLink) sind in allen Gesamtstrukturen gleich; Quelle MS-ADA/MS-ADTS. Gegen eine echte Umgebung gegenprüfen.
+- Snapshots aus M1–M3 enthalten keine Security Descriptors; die ACL-Checks sind dann „nicht anwendbar“ und die Kategorie wird nicht bewertet.

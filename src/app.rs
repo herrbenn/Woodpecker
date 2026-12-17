@@ -1,0 +1,171 @@
+//! Orchestration of a live run: discovery → connect → rootDSE → bind → collect.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::collector::{self, CollectMeta};
+use crate::config::Settings;
+use crate::error::{AdqError, Result};
+use crate::ldap::conn::{AdConnection, ConnectOptions, Credentials};
+use crate::ldap::discovery::{DiscoveryInput, Target, resolve_target};
+use crate::ldap::rootdse::RootDse;
+use crate::model::Snapshot;
+use crate::model::time::{format_date, now_unix};
+
+pub fn collect_live(settings: &Settings, progress: &mut dyn FnMut(&str)) -> Result<Snapshot> {
+    let input = DiscoveryInput::from_environment(settings.domain.clone(), settings.server.clone());
+    let target = resolve_target(&input)?;
+    progress(&format!("Zieldomäne: {}", target.domain));
+
+    let (mut conn, root) = connect_first(&target, settings, progress)?;
+    progress(&format!(
+        "Verbunden mit {} ({})",
+        root.dns_host_name,
+        if settings.ldaps { "LDAPS" } else { "LDAP + Kerberos-Verschlüsselung" }
+    ));
+
+    let creds = credentials(settings)?;
+    let method = match creds {
+        Credentials::CurrentUser => "Kerberos (aktueller Benutzer)",
+        Credentials::Simple { .. } => "Simple Bind",
+    };
+    conn.bind(creds, &root.dns_host_name)?;
+    let collected_as = conn
+        .whoami()
+        .unwrap_or_else(|e| format!("unbekannt ({e})"));
+    progress(&format!("Angemeldet als {collected_as} via {method}"));
+
+    let meta = CollectMeta {
+        server: root.dns_host_name.clone(),
+        collected_as,
+        collected_at: now_unix(),
+    };
+    let mut snap = collector::collect(&mut conn, &root, meta, progress)?;
+    conn.unbind();
+
+    if !snap.is_forest_root() {
+        progress("Child-Domäne: Enterprise/Schema Admins über den Global Catalog …");
+        if let Err(e) = forest_root_groups(&mut snap, &root.dns_host_name, settings) {
+            snap.warnings.push(format!(
+                "Enterprise/Schema Admins der Root-Domäne nicht ermittelt (Global Catalog {}): {e}. \
+                 Mit --server einen DC angeben, der Global Catalog ist.",
+                root.dns_host_name
+            ));
+        }
+    }
+    Ok(snap)
+}
+
+/// Second connection to the same DC on the GC port.
+/// shortcut: assumes the DC is a GC (usual in small forests) and needs
+/// Kerberos, since the simple-bind password is dropped after the first bind.
+fn forest_root_groups(snap: &mut Snapshot, host: &str, settings: &Settings) -> Result<()> {
+    if settings.simple_bind {
+        return Err(AdqError::Auth("nur mit Kerberos-Anmeldung möglich".into()));
+    }
+    let mut gc = AdConnection::connect(&ConnectOptions {
+        global_catalog: true,
+        ..options(host, settings.ldaps, settings)
+    })?;
+    gc.bind(Credentials::CurrentUser, host)?;
+    let res = collector::add_forest_root_groups(&mut gc, snap);
+    gc.unbind();
+    res
+}
+
+fn options(host: &str, ldaps: bool, settings: &Settings) -> ConnectOptions {
+    ConnectOptions {
+        host: host.to_owned(),
+        ldaps,
+        global_catalog: false,
+        insecure_tls: settings.insecure_tls,
+        timeout: Duration::from_secs(settings.timeout_secs),
+        page_size: settings.page_size,
+    }
+}
+
+/// Probe each candidate on 389 (anonymous rootDSE) to learn the DC FQDN.
+/// With LDAPS, reconnect to that FQDN so the certificate name matches.
+fn connect_first(
+    target: &Target,
+    settings: &Settings,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(AdConnection, RootDse)> {
+    let mut errors = Vec::new();
+    for host in &target.candidates {
+        match probe(host, settings) {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                progress(&format!("  {host}: {e}"));
+                errors.push(format!("{host}: {e}"));
+            }
+        }
+    }
+    Err(AdqError::Discovery(format!(
+        "kein DC erreichbar ({})",
+        errors.join("; ")
+    )))
+}
+
+fn probe(host: &str, settings: &Settings) -> Result<(AdConnection, RootDse)> {
+    let plain = AdConnection::connect(&options(host, false, settings))
+        .and_then(|mut c| c.read_root_dse().map(|r| (c, r)));
+    match plain {
+        Ok((c, root)) if !settings.ldaps => Ok((c, root)),
+        Ok((c, root)) => {
+            drop(c);
+            let mut tls = AdConnection::connect(&options(&root.dns_host_name, true, settings))?;
+            let root = tls.read_root_dse()?;
+            Ok((tls, root))
+        }
+        // 389 blocked but LDAPS requested: try LDAPS directly.
+        Err(_) if settings.ldaps => {
+            let mut tls = AdConnection::connect(&options(host, true, settings))?;
+            let root = tls.read_root_dse()?;
+            Ok((tls, root))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn credentials(settings: &Settings) -> Result<Credentials> {
+    if !settings.simple_bind {
+        return Ok(Credentials::CurrentUser);
+    }
+    if !settings.ldaps {
+        return Err(AdqError::Auth("Simple Bind nur über LDAPS".into()));
+    }
+    let user = match &settings.user {
+        Some(u) => u.clone(),
+        None => prompt_line("Benutzer (UPN oder DOMÄNE\\Benutzer): ")?,
+    };
+    if user.is_empty() {
+        return Err(AdqError::Auth("kein Benutzer angegeben".into()));
+    }
+    let password = rpassword::prompt_password(format!("Kennwort für {user}: "))
+        .map_err(|e| AdqError::Auth(format!("Kennwortabfrage fehlgeschlagen: {e}")))?;
+    Ok(Credentials::Simple { user, password })
+}
+
+fn prompt_line(prompt: &str) -> Result<String> {
+    eprint!("{prompt}");
+    std::io::stderr().flush()?;
+    let mut s = String::new();
+    std::io::stdin().read_line(&mut s)?;
+    Ok(s.trim().to_owned())
+}
+
+/// adquick_<domain>_<YYYY-MM-DD>.<ext> (UTC date of collection).
+pub fn output_path(dir: &Path, snap: &Snapshot, ext: &str) -> PathBuf {
+    let domain: String = snap
+        .domain
+        .dns_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect();
+    dir.join(format!(
+        "adquick_{domain}_{}.{ext}",
+        format_date(snap.collected_at)
+    ))
+}

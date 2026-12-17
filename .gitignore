@@ -1,0 +1,5 @@
+/target
+# Kundendaten – niemals einchecken
+adquick_*.json
+adquick_*.html
+config.toml

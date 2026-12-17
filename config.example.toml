@@ -1,0 +1,21 @@
+# adquick – Beispielkonfiguration.
+# Als "config.toml" neben adquick.exe ablegen oder per --config angeben.
+# Alle Werte sind optional. CLI-Argumente haben Vorrang.
+# Kennwörter werden hier bewusst NICHT unterstützt.
+
+# domain = "corp.example"          # Standard: Domäne des angemeldeten Benutzers
+# server = "dc01.corp.example"     # Standard: LOGONSERVER, sonst Domänenname
+# ldaps = false                    # true: Port 636 statt 389 + Kerberos-Verschlüsselung
+# simple_bind = false              # true: Benutzer/Kennwort-Abfrage (erzwingt LDAPS)
+# user = "auditor@corp.example"    # nur für simple_bind
+# insecure_tls = false             # nur für Tests
+# output_dir = "C:\\Temp\\adquick"
+# save_snapshot = false
+# page_size = 500                  # 1..5000; AD-Standard MaxPageSize = 1000
+# timeout_secs = 30
+
+[thresholds]
+inactive_days = 90                     # Inaktivität aktivierter Konten
+replication_slack_days = 14            # Zuschlag für lastLogonTimestamp-Replikation
+privileged_password_max_age_days = 365
+krbtgt_password_max_age_days = 180

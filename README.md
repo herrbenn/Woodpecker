@@ -1,0 +1,130 @@
+# adquick
+
+Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
+Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
+
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 30 Checks, HTML-Report `adquick_<domäne>_<datum>.html`
+(eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
+In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
+Offen: Test der Linux-Binary gegen ein echtes AD, siehe [ARCHITECTURE.md](ARCHITECTURE.md).
+
+| ID | Check |
+|---|---|
+| PRIV-001 | Mitglieder privilegierter Gruppen (rekursiv, inkl. primaryGroupID) |
+| PRIV-002 | Privilegierte Konten ohne Protected Users / ohne „nicht delegierbar“ |
+| PRIV-003 | Privilegierte Konten mit nie ablaufendem oder altem Kennwort |
+| PRIV-004 | Verwaiste adminCount=1-Objekte |
+| PRIV-005 | Alter des krbtgt-Kennworts (inkl. RODC-krbtgt) |
+| KRB-001 | Privilegierte Benutzerkonten mit SPN |
+| KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
+| KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
+| KRB-004 | Uneingeschränkte Delegation (außer DCs) |
+| KRB-005 | Eingeschränkte Delegation / Protocol Transition |
+| KRB-006 | Ressourcenbasierte eingeschränkte Delegation (RBCD) |
+| KRB-007 | Nur DES/RC4, USE_DES_KEY_ONLY |
+| HYG-001 | Konten mit PASSWD_NOTREQD |
+| HYG-002 | Umkehrbare Kennwortverschlüsselung |
+| HYG-003 | Nicht privilegierte Konten mit nie ablaufendem Kennwort |
+| HYG-004 | Inaktive Benutzer |
+| HYG-005 | Inaktive Computer |
+| HYG-006 | Nicht mehr unterstützte Betriebssysteme |
+| HYG-007 | sIDHistory |
+| DOM-001 | Standard-Kennwortrichtlinie |
+| DOM-002 | Fine-Grained Password Policies |
+| DOM-003 | ms-DS-MachineAccountQuota |
+| DOM-004 | Funktionsebenen |
+| DOM-005 | AD-Papierkorb |
+| DOM-006 | LAPS-Abdeckung (Legacy + Windows LAPS) |
+| DOM-007 | Vertrauensstellungen |
+| ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
+| ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
+| ACL-003 | Gefährliche Rechte auf AdminSDHolder |
+| ACL-004 | Gefährliche Rechte auf privilegierten Gruppen, Konten, DCs |
+| ACL-005 | Besitzer privilegierter Objekte |
+
+## Benutzung
+
+```text
+adquick                              # Domäne + DC automatisch, Kerberos als aktueller Benutzer
+adquick --save-snapshot -o C:\Temp   # zusätzlich adquick_<domäne>_<datum>.snapshot.json
+adquick --server dc02.corp.example   # bestimmten DC verwenden
+adquick --ldaps                      # LDAPS statt LDAP 389 + Kerberos-Sealing
+adquick --simple-bind --user auditor@corp.example   # Kennwort wird interaktiv abgefragt
+adquick --from-snapshot adquick_corp.example_2026-12-17.snapshot.json   # offline
+```
+
+Rechte: ein normales Domänenkonto genügt für fast alles. FGPPs (Password Settings Objects)
+sind standardmäßig nur für Domain Admins lesbar; das Tool meldet das als Hinweis.
+
+Child-Domäne: Enterprise Admins und Schema Admins liegen in der Root-Domäne. adquick baut dafür eine
+zweite Verbindung zum selben DC auf Port 3268 (mit `--ldaps` 3269) auf. Voraussetzung: Der DC ist
+Global Catalog und die Anmeldung läuft über Kerberos. Andernfalls erscheint ein Hinweis im Report;
+dann mit `--server` einen GC-DC angeben.
+
+**Snapshot-Dateien und Reports enthalten Kundendaten** (Kontonamen, SIDs, Rechte).
+Vertraulich behandeln und nach Übergabe löschen.
+
+## Bauen
+
+Voraussetzung: Rust ≥ 1.85 (`rustup`).
+
+### Windows, MSVC (empfohlen für Releases)
+
+Braucht „Visual Studio Build Tools“ mit C++-Workload.
+
+```powershell
+rustup default stable-x86_64-pc-windows-msvc
+$env:RUSTFLAGS = "-C target-feature=+crt-static"   # keine VC-Runtime-DLL nötig
+cargo build --release
+# Ergebnis: target\release\adquick.exe
+```
+
+### Windows, GNU (ohne Visual Studio)
+
+Braucht MinGW-w64 im PATH (`dlltool`, `gcc`), z. B. `winget install BrechtSanders.WinLibs.POSIX.UCRT`.
+
+```powershell
+rustup default stable-x86_64-pc-windows-gnu
+cargo build --release
+```
+
+Das Ergebnis hängt nur von System-DLLs ab (UCRT ist ab Windows 10 / Server 2016 Bestandteil des OS).
+
+### Cross-Compile Linux → Windows
+
+```bash
+sudo apt install mingw-w64
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+# Ergebnis: target/x86_64-pc-windows-gnu/release/adquick.exe
+```
+
+Der Kerberos-Teil (SSPI) wird dabei für Windows gebaut; auf dem Linux-Buildhost ist kein krb5 nötig.
+
+### Linux-Binary
+
+```bash
+sudo apt install clang libclang-dev libkrb5-dev pkg-config libssl-dev
+cargo build --release                         # mit Kerberos (vorher: kinit user@CORP.EXAMPLE)
+cargo build --release --no-default-features   # ohne Kerberos, nur --simple-bind über LDAPS
+```
+
+## Tests
+
+```bash
+cargo test                                  # Parser, Collector (Fake-Directory), Konfiguration
+cargo clippy --all-targets -- -D warnings
+cargo clippy --no-default-features --all-targets -- -D warnings
+```
+
+Kein Test braucht ein echtes AD.
+
+## Release
+
+1. Version in `Cargo.toml` erhöhen (steht im Report und im Snapshot).
+2. `cargo test`, beide `cargo clippy`-Aufrufe oben: alles grün.
+3. `cargo build --release` (Windows: MSVC mit `crt-static` oder GNU, siehe oben).
+4. Rauchtest offline: `adquick --from-snapshot <älterer Snapshot>` muss einen Report erzeugen
+   (prüft, dass alte Snapshots lesbar bleiben).
+5. Rauchtest live in einer Testdomäne, möglichst auch in einer Child-Domäne.
+6. Prüfsumme für die Übergabe: `Get-FileHash target\release\adquick.exe -Algorithm SHA256`.

@@ -1,0 +1,40 @@
+[package]
+name = "adquick"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Read-only Active Directory security quick check"
+license = "MIT"
+publish = false
+
+[features]
+default = ["kerberos"]
+# Kerberos bind with the current logon session (SSPI on Windows, GSSAPI/krb5 on Linux).
+# On Linux this needs clang + libkrb5-dev at build time. Build with
+# `--no-default-features` to get a simple-bind-only binary.
+kerberos = ["ldap3/gssapi"]
+
+[dependencies]
+ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-native"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+rpassword = "7.5"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
