@@ -37,6 +37,7 @@ pub fn user(sam: &str, rid: u32) -> Account {
         supported_enc_types: None,
         allowed_to_delegate_to: vec![],
         rbcd_descriptor: None,
+        gmsa_readers: None,
         sid_history: vec![],
         operating_system: None,
         operating_system_version: None,

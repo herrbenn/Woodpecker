@@ -195,6 +195,9 @@ pub struct Account {
     /// msDS-AllowedToActOnBehalfOfOtherIdentity (raw security descriptor)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rbcd_descriptor: Option<Bytes>,
+    /// msDS-GroupMSAMembership (raw SD): who may retrieve a gMSA password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gmsa_readers: Option<Bytes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sid_history: Vec<Sid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -338,6 +341,7 @@ mod tests {
                 supported_enc_types: Some(0x1c),
                 allowed_to_delegate_to: vec![],
                 rbcd_descriptor: Some(Bytes(vec![1, 0, 4, 0x80])),
+                gmsa_readers: None,
                 sid_history: vec![],
                 operating_system: Some("Windows Server 2025 Standard".into()),
                 operating_system_version: None,

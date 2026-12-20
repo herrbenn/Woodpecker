@@ -185,6 +185,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(privileged::OrphanedAdminCount),
         Box::new(privileged::KrbtgtPasswordAge),
         Box::new(hardening::UnusualPrimaryGroup),
+        Box::new(hardening::PrivilegedGmsaReaders),
         Box::new(kerberos::PrivilegedKerberoastable),
         Box::new(kerberos::UnprivilegedKerberoastable),
         Box::new(kerberos::AsRepRoastable),

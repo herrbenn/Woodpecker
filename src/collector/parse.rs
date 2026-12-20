@@ -28,6 +28,7 @@ const ACCOUNT_ATTRS_BASE: &[&str] = &[
     "msDS-SupportedEncryptionTypes",
     "msDS-AllowedToDelegateTo",
     "msDS-AllowedToActOnBehalfOfOtherIdentity",
+    "msDS-GroupMSAMembership",
     "sIDHistory",
     "operatingSystem",
     "operatingSystemVersion",
@@ -177,6 +178,7 @@ pub fn parse_account(e: &RawEntry) -> Result<Account> {
         rbcd_descriptor: e
             .first_bytes("msDS-AllowedToActOnBehalfOfOtherIdentity")
             .map(|b| Bytes(b.to_vec())),
+        gmsa_readers: e.first_bytes("msDS-GroupMSAMembership").map(|b| Bytes(b.to_vec())),
         sid_history,
         operating_system: opt_str(e, "operatingSystem")?,
         operating_system_version: opt_str(e, "operatingSystemVersion")?,

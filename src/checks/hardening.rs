@@ -1,7 +1,11 @@
 //! Additional baseline checks (after M5), several categories. All work on
 //! data the collector already reads via LDAP.
 
+use std::collections::BTreeSet;
+
+use super::acl::Principals;
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
+use crate::model::sd::SecurityDescriptor;
 use crate::model::sid::well_known as wk;
 use crate::model::time::format_date;
 use crate::model::{Account, AccountKind, Sid};
@@ -11,6 +15,7 @@ const REF_PRIMARY_GROUP: &str = "https://learn.microsoft.com/de-de/windows/win32
 const REF_PRE_WIN2K: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/understand-security-groups#pre-windows-2000-compatible-access";
 const REF_UNIX_PWD: &str = "https://learn.microsoft.com/de-de/windows/win32/adschema/a-unixuserpassword";
 const REF_DC_PWD: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/domain-member-maximum-machine-account-password-age";
+const REF_GMSA: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview";
 const REF_BACKUP: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/ad-forest-recovery-backing-up-a-full-server";
 const REF_DS_HEURISTICS: &str = "https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled";
 
@@ -391,6 +396,73 @@ impl Check for PasswordAttributes {
     }
 }
 
+// ---------------------------------------------------------------- PRIV-007
+
+pub struct PrivilegedGmsaReaders;
+
+static PRIV_007: CheckMeta = CheckMeta {
+    id: "PRIV-007",
+    title: "Kennwort privilegierter gMSA für nicht privilegierte Principals abrufbar",
+    category: Category::PrivilegedAccounts,
+    rationale: "Wer in msDS-GroupMSAMembership eines gMSA steht, kann dessen Kennwort \
+                (msDS-ManagedPassword) abrufen und sich als das Dienstkonto anmelden. Ist das \
+                gMSA privilegiert, führt jedes Konto dieser Liste – und jeder Computer, auf dem \
+                es angemeldet ist – direkt zu Tier 0.",
+    recommendation: "Privilegierte gMSA nur auf Tier-0-Systemen verwenden und \
+                     PrincipalsAllowedToRetrieveManagedPassword auf diese Systeme beschränken; \
+                     besser: gMSA aus privilegierten Gruppen entfernen.",
+    references: &[REF_GMSA],
+};
+
+impl Check for PrivilegedGmsaReaders {
+    fn meta(&self) -> &'static CheckMeta {
+        &PRIV_007
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let p = Principals::new(ctx);
+        let mut affected = Vec::new();
+        let mut unread = Vec::new();
+        for (i, a) in ctx.accounts() {
+            if a.kind != AccountKind::GroupManagedServiceAccount || !ctx.is_privileged(i) {
+                continue;
+            }
+            let Some(sd) = a.gmsa_readers.as_ref().and_then(|b| SecurityDescriptor::parse(&b.0).ok()) else {
+                unread.push(a.sam.as_str());
+                continue;
+            };
+            let mut readers: BTreeSet<String> = sd
+                .allow_aces()
+                .filter_map(|ace| ace.sid.as_ref())
+                .filter(|s| !p.is_tier0(s))
+                .map(|s| p.name(s))
+                .collect();
+            if sd.has_null_dacl() {
+                readers.insert("Everyone (NULL-DACL)".into());
+            }
+            if !readers.is_empty() {
+                let list: Vec<&str> = readers.iter().map(String::as_str).collect();
+                affected.push(AffectedObject::account(a, format!("Kennwort abrufbar für: {}", list.join(", "))));
+            }
+        }
+        if affected.is_empty() {
+            return if unread.is_empty() {
+                Outcome::Pass
+            } else {
+                Outcome::NotApplicable(format!("msDS-GroupMSAMembership nicht lesbar: {}", unread.join(", ")))
+            };
+        }
+        Outcome::Finding {
+            severity: Severity::Critical,
+            summary: format!(
+                "{} privilegierte gMSA geben ihr Kennwort an nicht privilegierte Principals heraus.",
+                affected.len()
+            ),
+            affected,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- DOM-011
 
 pub struct StaleDcPassword;
@@ -574,6 +646,34 @@ mod tests {
         let admin = idx(&snap, "Administrator");
         snap.accounts[admin].password_attributes = vec!["userPassword".into()];
         assert_eq!(sev(run(&PasswordAttributes, &snap)), Severity::High);
+    }
+
+    #[test]
+    fn privileged_gmsa_readers() {
+        use crate::model::Bytes;
+        use crate::model::sd::{build, rights};
+        let da = dom_sid().with_rid(wk::RID_DOMAIN_ADMINS);
+        let web = dom_sid().with_rid(4101);
+        let mut snap = base();
+        let mut g = user("gmsa_sql$", 4100);
+        g.kind = AccountKind::GroupManagedServiceAccount;
+        g.gmsa_readers = Some(Bytes(build::sd(&da, &[build::allow(&web, rights::GENERIC_ALL)])));
+        let dn = g.dn.clone();
+        snap.accounts.push(g);
+        snap.accounts.push(computer("WEB01", 4101));
+        // Not privileged: ordinary gMSA delegation is fine.
+        assert_eq!(run(&PrivilegedGmsaReaders, &snap), Outcome::Pass);
+
+        set_group_members(&mut snap, wk::RID_DOMAIN_ADMINS, &[&dn]);
+        let Outcome::Finding { severity, affected, .. } = run(&PrivilegedGmsaReaders, &snap) else {
+            panic!("Fund erwartet")
+        };
+        assert_eq!(severity, Severity::Critical);
+        assert!(affected[0].detail.contains("WEB01"));
+
+        let i = idx(&snap, "gmsa_sql$");
+        snap.accounts[i].gmsa_readers = None;
+        assert!(matches!(run(&PrivilegedGmsaReaders, &snap), Outcome::NotApplicable(_)));
     }
 
     #[test]
