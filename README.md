@@ -8,6 +8,14 @@ Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 48 Check
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Download
+
+Fertige `Woodpecker.exe` (Windows 10 / Server 2016 oder neuer, keine Installation nötig) unter
+[Releases](https://github.com/herrbenn/Woodpecker/releases). Direktlink auf die jeweils neueste Version:
+`https://github.com/herrbenn/Woodpecker/releases/latest/download/Woodpecker.exe`.
+Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
+`Get-FileHash .\Woodpecker.exe -Algorithm SHA256`.
+
 | ID | Check |
 |---|---|
 | PRIV-001 | Mitglieder privilegierter Gruppen (rekursiv, inkl. primaryGroupID) |
@@ -138,3 +146,6 @@ Kein Test braucht ein echtes AD.
    (prüft, dass alte Snapshots lesbar bleiben).
 5. Rauchtest live in einer Testdomäne, möglichst auch in einer Child-Domäne.
 6. Prüfsumme für die Übergabe: `Get-FileHash target\release\Woodpecker.exe -Algorithm SHA256`.
+7. Tag `vX.Y.Z` setzen und GitHub-Release mit `Woodpecker.exe` und `SHA256SUMS.txt` anlegen
+   (`gh release create vX.Y.Z target\release\Woodpecker.exe SHA256SUMS.txt`). Der Dateiname der
+   exe muss gleich bleiben, sonst bricht der `latest/download`-Link.
