@@ -3,7 +3,7 @@
 Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
 Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
 
-Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 48 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 49 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -66,6 +66,10 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PKI-006 | ESC9: Anmelde-Vorlage ohne Sicherheitserweiterung |
 | PKI-007 | ESC15 (EKUwu): Schema-v1-Vorlage mit frei wählbarem Antragsteller |
 | PKI-008 | ESC13: Ausstellungsrichtlinie einer Vorlage ist mit einer AD-Gruppe verknüpft |
+| GPO-001 | Kennwörter in Gruppenrichtlinien-Einstellungen (GPP cpassword, MS14-025) |
+
+GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
+Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.
 
 ## Benutzung
 

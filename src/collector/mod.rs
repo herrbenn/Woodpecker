@@ -2,6 +2,7 @@
 //! per-object queries are range retrieval for groups with >1500 members.
 
 pub mod parse;
+pub mod sysvol;
 
 use crate::error::{AdqError, Result};
 use crate::ldap::entry::RangedChunk;
@@ -189,6 +190,7 @@ pub fn collect<D: Directory + ?Sized>(
         trusts,
         fine_grained_policies,
         pki,
+        sysvol: None,
         warnings,
     })
 }

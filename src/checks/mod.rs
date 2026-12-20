@@ -9,6 +9,7 @@ pub mod acl;
 pub mod context;
 pub mod delegation;
 pub mod domain;
+pub mod gpo;
 pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
@@ -74,16 +75,18 @@ pub enum Category {
     DomainConfiguration,
     Acl,
     Pki,
+    GroupPolicy,
 }
 
 impl Category {
-    pub const ALL: [Category; 6] = [
+    pub const ALL: [Category; 7] = [
         Category::PrivilegedAccounts,
         Category::KerberosDelegation,
         Category::AccountHygiene,
         Category::DomainConfiguration,
         Category::Acl,
         Category::Pki,
+        Category::GroupPolicy,
     ];
 
     pub fn label(self) -> &'static str {
@@ -94,6 +97,7 @@ impl Category {
             Category::DomainConfiguration => "Domänenkonfiguration",
             Category::Acl => "Berechtigungen (ACL)",
             Category::Pki => "Zertifikatsdienste (AD CS)",
+            Category::GroupPolicy => "Gruppenrichtlinien (GPO/SYSVOL)",
         }
     }
 }
@@ -227,6 +231,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(pki::Esc9),
         Box::new(pki::Esc15),
         Box::new(pki::Esc13),
+        Box::new(gpo::GppPasswords),
     ]
 }
 

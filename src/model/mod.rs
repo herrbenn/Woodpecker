@@ -47,6 +47,9 @@ pub struct Snapshot {
     /// AD CS; None = not collected (snapshot before this feature).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pki: Option<pki::Pki>,
+    /// SYSVOL scan over SMB; None = not scanned (unreachable or older snapshot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sysvol: Option<Sysvol>,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -100,6 +103,31 @@ pub struct DomainInfo {
     /// through the AD backup API changes it. None = not readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_meta: Option<ReplMeta>,
+}
+
+/// Result of scanning \\<DC>\SYSVOL\<domain>\Policies.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Sysvol {
+    /// GPP files that were read.
+    pub files_scanned: u32,
+    /// Folders or files that could not be read (access denied, I/O error).
+    pub unreadable: u32,
+    pub gpp_passwords: Vec<GppPassword>,
+}
+
+/// A GPP file with a non-empty cpassword (MS14-025). The value itself is
+/// never stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GppPassword {
+    /// GPO folder name, e.g. {31B2F340-016D-11D2-945F-00C04FB984F9}
+    pub gpo: String,
+    /// Path relative to Policies, e.g. {GUID}\Machine\Preferences\Groups\Groups.xml
+    pub file: String,
+    /// Number of cpassword entries in the file.
+    pub entries: u32,
+    /// Account names from userName/runAs/accountName attributes (not secret).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
 }
 
 /// One entry of msDS-ReplAttributeMetaData.
@@ -357,6 +385,7 @@ mod tests {
             trusts: vec![],
             fine_grained_policies: vec![],
             pki: None,
+            sysvol: None,
             warnings: vec!["Testwarnung".into()],
         }
     }

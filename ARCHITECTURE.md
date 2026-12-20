@@ -157,6 +157,12 @@ Erweiterung nach M5 (`checks/hardening.rs`, 5 Checks, nur LDAP):
 - DOM-010: Alter aus msDS-ReplAttributeMetaData (Eintrag dSASignature, ftimeLastOriginatingChange) am Domänenobjekt, Schwellwert `backup_max_age_days` (Standard 7). Unsicher: dwVersion 1 wird als „vermutlich nie gesichert“ gedeutet; Backup-Software, die die AD-Backup-API nicht nutzt (reine VM-Snapshots), wird nicht erkannt. Gegen eine Testumgebung mit Windows Server Backup prüfen.
 - DOM-008 erkennt Everyone/ANONYMOUS LOGON/Authenticated Users nur, wenn sie als Foreign Security Principal im Container CN=ForeignSecurityPrincipals sichtbar sind (Standard).
 
+GPO/SYSVOL (`collector/sysvol.rs`, `checks/gpo.rs`, Kategorie „Gruppenrichtlinien (GPO/SYSVOL)“):
+- Zugriff über den Windows-SMB-Client (`std::fs` auf `\\<DC>\SYSVOL\<domäne>\Policies`), keine zusätzliche Abhängigkeit. DC- und Domänenname werden vorher mit `host_in_domain` streng geprüft, weil sie in einen UNC-Pfad wandern. Authentifizierung ist immer die Windows-Anmeldesitzung, nie die Simple-Bind-Daten.
+- Gelesen werden nur die GPP-Dateien Groups/Services/ScheduledTasks/DataSources/Drives/Printers.xml (max. 10 MB, Tiefe 8, keine Symlinks/Junctions). Gespeichert werden GPO-GUID, relativer Pfad, Anzahl der cpassword-Einträge und Kontonamen – **nie** der cpassword-Wert; entschlüsselt wird nichts.
+- Sicher: cpassword ist mit dem von Microsoft veröffentlichten AES-Schlüssel verschlüsselt (MS-GPPREF 2.2.1.1.4). Unsicher: GPO-Anzeigenamen werden nicht aufgelöst (nur GUID; `Get-GPO -Guid` hilft). XML wird per Textsuche ausgewertet, nicht geparst – maschinell geschriebene GPP-Dateien nutzen immer doppelte Anführungszeichen.
+- Offen für weitere GPO-Checks: Rechte auf GPOs, die mit DCs/Domäne verknüpft sind; Skripte mit Kennwörtern; Anmelderechte aus GptTmpl.inf.
+
 AD CS (`model/pki.rs`, `checks/pki.rs`, Kategorie „Zertifikatsdienste (AD CS)“):
 - Erfasst per LDAP aus `CN=Public Key Services,CN=Services,<Konfiguration>`: pKIEnrollmentService (Name, DNS, veröffentlichte Vorlagen, SD), pKICertificateTemplate (Flags, EKUs, Anwendungsrichtlinien, SD), SDs von NTAuthCertificates und dem Vorlagen-Container. Drei bis vier Abfragen, nur wenn eine CA existiert.
 - Checks: ESC1, ESC2, ESC3, ESC4, ESC5 (nur die genannten Objekte), ESC9, ESC13, ESC15. Bewertet werden nur veröffentlichte Vorlagen und nur Allow-ACEs; „nicht privilegiert“ = nicht Tier 0 nach `acl::Principals`. Schreibrecht = auch WriteProperty auf ein einzelnes Attribut (bewusst streng).

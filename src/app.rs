@@ -44,6 +44,21 @@ pub fn collect_live(settings: &Settings, progress: &mut dyn FnMut(&str)) -> Resu
     let mut snap = collector::collect(&mut conn, &root, meta, progress)?;
     conn.unbind();
 
+    progress("SYSVOL: Gruppenrichtlinien-Einstellungen (GPP-Kennwörter) …");
+    let (dc, dom) = (&root.dns_host_name, &snap.domain.dns_name);
+    // Both names end up in a UNC path: only strictly validated DNS names.
+    if host_in_domain(dc, dom) {
+        match collector::sysvol::scan(Path::new(&format!(r"\\{dc}\SYSVOL\{dom}\Policies"))) {
+            Ok(s) => snap.sysvol = Some(s),
+            Err(e) => snap.warnings.push(format!(
+                "SYSVOL auf {dc} nicht lesbar ({e}); GPO-Checks nicht anwendbar. \
+                 SMB nutzt das Windows-Anmeldekonto, nicht die Simple-Bind-Daten."
+            )),
+        }
+    } else {
+        snap.warnings.push(format!("SYSVOL nicht geprüft: DC-Name {dc} passt nicht zur Domäne {dom}."));
+    }
+
     if !snap.is_forest_root() {
         progress("Child-Domäne: Enterprise/Schema Admins über den Global Catalog …");
         if let Err(e) = forest_root_groups(&mut snap, &root.dns_host_name, settings) {

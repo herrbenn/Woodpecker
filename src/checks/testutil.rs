@@ -145,6 +145,7 @@ pub fn base() -> Snapshot {
         trusts: vec![],
         fine_grained_policies: vec![],
         pki: None,
+        sysvol: None,
         warnings: vec![],
     }
 }
