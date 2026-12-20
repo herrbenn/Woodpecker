@@ -94,6 +94,15 @@ pub fn collect<D: Directory + ?Sized>(
     let domain_sd = read_sd(dir, domain_dn, &mut warnings);
     let admin_sd_holder_sd = read_sd(dir, &format!("CN=AdminSDHolder,{system_dn}"), &mut warnings);
     attach_privileged_sds(dir, domain_dn, &domain_sid, &mut accounts, &mut groups, &mut warnings);
+    // shortcut: no range retrieval; the domain head has far fewer than 1000 attributes.
+    let backup_meta = match base_entry(dir, domain_dn, &["msDS-ReplAttributeMetaData"]) {
+        Ok(Some(e)) => e.strs("msDS-ReplAttributeMetaData").ok().and_then(|v| parse::repl_meta(&v, "dSASignature")),
+        Ok(None) => None,
+        Err(e) => {
+            warnings.push(format!("Replikationsmetadaten (letzte Sicherung) nicht lesbar: {e}"));
+            None
+        }
+    };
 
     progress("Foreign Security Principals, Trusts, FGPP …");
     let foreign_principals = optional_list(
@@ -160,6 +169,7 @@ pub fn collect<D: Directory + ?Sized>(
             password_policy: parse::parse_domain_policy(&dom)?,
             security_descriptor: domain_sd,
             admin_sd_holder_sd,
+            backup_meta,
         },
         forest: ForestInfo {
             root_domain_dn: root.root_domain_nc.clone(),

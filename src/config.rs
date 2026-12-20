@@ -25,6 +25,8 @@ pub struct Thresholds {
     pub privileged_password_max_age_days: u32,
     /// Max. krbtgt password age.
     pub krbtgt_password_max_age_days: u32,
+    /// Max. age of the last AD backup (dSASignature).
+    pub backup_max_age_days: u32,
 }
 
 impl Default for Thresholds {
@@ -34,6 +36,7 @@ impl Default for Thresholds {
             replication_slack_days: 14,
             privileged_password_max_age_days: 365,
             krbtgt_password_max_age_days: 180,
+            backup_max_age_days: 7,
         }
     }
 }

@@ -123,6 +123,7 @@ pub fn base() -> Snapshot {
             password_policy: PasswordPolicy::default(),
             security_descriptor: None,
             admin_sd_holder_sd: None,
+            backup_meta: None,
         },
         forest: ForestInfo {
             root_domain_dn: DOMAIN_DN.into(),

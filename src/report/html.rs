@@ -287,8 +287,9 @@ fn render_environment(h: &mut String, r: &Report) {
         ("Computer", format!("{} (davon {} aktiviert, {} Domain Controller)", c.computers, c.computers_enabled, c.domain_controllers)),
         ("Gruppen / Dienstkonten / Trusts", format!("{} / {} / {}", c.groups, c.service_accounts, c.trusts)),
         ("Schwellenwerte", format!(
-            "inaktiv nach {} + {} Tagen; Kennwortalter privilegiert {} Tage; krbtgt {} Tage",
-            t.inactive_days, t.replication_slack_days, t.privileged_password_max_age_days, t.krbtgt_password_max_age_days
+            "inaktiv nach {} + {} Tagen; Kennwortalter privilegiert {} Tage; krbtgt {} Tage; Sicherung {} Tage",
+            t.inactive_days, t.replication_slack_days, t.privileged_password_max_age_days, t.krbtgt_password_max_age_days,
+            t.backup_max_age_days
         )),
     ];
     for (k, v) in rows {

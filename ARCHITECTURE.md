@@ -151,6 +151,7 @@ Erweiterung nach M5 (`checks/hardening.rs`, 5 Checks, nur LDAP):
 - HYG-009 liest zusätzlich `description` der Konten. Gemeldet wird nur das gefundene Schlüsselwort, nie der Text (der Bericht soll kein Kennwort enthalten). Schlüsselwortliste ist bewusst grob; Fehlalarme möglich (z. B. „Passwort-Reset-Dienst“).
 - DOM-009: 7. Zeichen von dSHeuristics (fLDAPBlockAnonOps) = „2“ erlaubt anonyme LDAP-Operationen. Quelle MS-ADTS 6.1.1.2.4.1.2; gegen eine Testumgebung prüfen. Snapshots vor dieser Version zeigen „bestanden“, weil das Attribut nicht erfasst wurde.
 - PRIV-006 erwartet: Benutzer 513 oder 514, Computer/(g/d)MSA 515, DC 516, RODC 521. Vertrauenskonten werden nicht bewertet.
+- DOM-010: Alter aus msDS-ReplAttributeMetaData (Eintrag dSASignature, ftimeLastOriginatingChange) am Domänenobjekt, Schwellwert `backup_max_age_days` (Standard 7). Unsicher: dwVersion 1 wird als „vermutlich nie gesichert“ gedeutet; Backup-Software, die die AD-Backup-API nicht nutzt (reine VM-Snapshots), wird nicht erkannt. Gegen eine Testumgebung mit Windows Server Backup prüfen.
 - DOM-008 erkennt Everyone/ANONYMOUS LOGON/Authenticated Users nur, wenn sie als Foreign Security Principal im Container CN=ForeignSecurityPrincipals sichtbar sind (Standard).
 
 AD CS (`model/pki.rs`, `checks/pki.rs`, Kategorie „Zertifikatsdienste (AD CS)“):

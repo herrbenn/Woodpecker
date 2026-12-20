@@ -3,11 +3,13 @@
 
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
 use crate::model::sid::well_known as wk;
+use crate::model::time::format_date;
 use crate::model::{Account, AccountKind, Sid};
 
 const REF_GUEST: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/accounts-guest-account-status";
 const REF_PRIMARY_GROUP: &str = "https://learn.microsoft.com/de-de/windows/win32/adschema/a-primarygroupid";
 const REF_PRE_WIN2K: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/understand-security-groups#pre-windows-2000-compatible-access";
+const REF_BACKUP: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/ad-forest-recovery-backing-up-a-full-server";
 const REF_DS_HEURISTICS: &str = "https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled";
 
 // ---------------------------------------------------------------- HYG-008
@@ -302,6 +304,50 @@ impl Check for AnonymousLdap {
     }
 }
 
+// ---------------------------------------------------------------- DOM-010
+
+pub struct LastBackup;
+
+static DOM_010: CheckMeta = CheckMeta {
+    id: "DOM-010",
+    title: "Letzte AD-Sicherung",
+    category: Category::DomainConfiguration,
+    rationale: "Ohne aktuelle Sicherung des Verzeichnisses ist nach Ransomware, Fehlkonfiguration \
+                oder Kompromittierung keine verlässliche Wiederherstellung möglich. Jede Sicherung \
+                über die AD-Backup-API ändert dSASignature am Domänenobjekt.",
+    recommendation: "Mindestens einen DC je Domäne regelmäßig per Systemstatus-Sicherung \
+                     (Windows Server Backup oder AD-fähige Backup-Software) sichern und \
+                     Wiederherstellung üben.",
+    references: &[REF_BACKUP],
+};
+
+impl Check for LastBackup {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_010
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(m) = ctx.snap.domain.backup_meta else {
+            return Outcome::NotApplicable("Replikationsmetadaten nicht erfasst.".into());
+        };
+        let age = ctx.age_days(m.last_change);
+        if age <= i64::from(ctx.thresholds.backup_max_age_days) {
+            return Outcome::Pass;
+        }
+        // Version 1 = unchanged since the domain was created.
+        let detail = if m.version <= 1 {
+            "dSASignature nie geändert – vermutlich noch nie gesichert".to_owned()
+        } else {
+            format!("letzte Sicherung am {} (vor {age} Tagen)", format_date(m.last_change))
+        };
+        Outcome::Finding {
+            severity: Severity::Medium,
+            summary: format!("Die letzte AD-Sicherung ist älter als {} Tage.", ctx.thresholds.backup_max_age_days),
+            affected: vec![AffectedObject::new(ctx.snap.domain.dns_name.clone(), ctx.snap.domain.dn.clone(), detail)],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
@@ -402,5 +448,19 @@ mod tests {
         assert_eq!(run(&AnonymousLdap, &snap), Outcome::Pass);
         snap.forest.ds_heuristics = Some("0000002".into());
         assert_eq!(sev(run(&AnonymousLdap, &snap)), Severity::High);
+    }
+
+    #[test]
+    fn last_backup() {
+        use crate::model::ReplMeta;
+        let mut snap = base();
+        assert!(matches!(run(&LastBackup, &snap), Outcome::NotApplicable(_)));
+        snap.domain.backup_meta = Some(ReplMeta { version: 5, last_change: days_ago(2) });
+        assert_eq!(run(&LastBackup, &snap), Outcome::Pass);
+        snap.domain.backup_meta = Some(ReplMeta { version: 5, last_change: days_ago(30) });
+        assert_eq!(sev(run(&LastBackup, &snap)), Severity::Medium);
+        snap.domain.backup_meta = Some(ReplMeta { version: 1, last_change: days_ago(900) });
+        let Outcome::Finding { affected, .. } = run(&LastBackup, &snap) else { panic!("Fund erwartet") };
+        assert!(affected[0].detail.contains("nie gesichert"));
     }
 }

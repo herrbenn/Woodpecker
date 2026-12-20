@@ -96,6 +96,19 @@ pub struct DomainInfo {
     /// nTSecurityDescriptor of CN=AdminSDHolder,CN=System.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_sd_holder_sd: Option<Bytes>,
+    /// Replication metadata of dSASignature on the domain head; every backup
+    /// through the AD backup API changes it. None = not readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_meta: Option<ReplMeta>,
+}
+
+/// One entry of msDS-ReplAttributeMetaData.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplMeta {
+    /// dwVersion: 1 = never changed since creation.
+    pub version: u32,
+    /// ftimeLastOriginatingChange (Unix seconds).
+    pub last_change: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -290,6 +303,7 @@ mod tests {
                 },
                 security_descriptor: Some(Bytes(vec![1, 0, 4, 0x80])),
                 admin_sd_holder_sd: None,
+                backup_meta: None,
             },
             forest: ForestInfo {
                 root_domain_dn: "DC=corp,DC=example".into(),

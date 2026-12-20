@@ -7,7 +7,7 @@ use crate::model::pki::{CertAuthority, CertTemplate, OidGroupLink};
 use crate::model::time::{filetime_to_unix, parse_generalized_time};
 use crate::model::{
     Account, AccountKind, AdInterval, Bytes, FineGrainedPolicy, ForeignPrincipal, Group,
-    PasswordPolicy, Sid, Trust,
+    PasswordPolicy, ReplMeta, Sid, Trust,
 };
 
 pub const ACCOUNT_FILTER: &str =
@@ -248,6 +248,25 @@ pub const TEMPLATE_ATTRS: &[&str] = &[
     "nTSecurityDescriptor",
 ];
 
+/// Finds `attr` in msDS-ReplAttributeMetaData values (one XML fragment per
+/// attribute, e.g. `<pszAttributeName>dSASignature</pszAttributeName>
+/// <dwVersion>3</dwVersion><ftimeLastOriginatingChange>2024-01-15T10:22:33Z</…>`).
+pub fn repl_meta(values: &[String], attr: &str) -> Option<ReplMeta> {
+    let tag = |v: &str, name: &str| -> Option<String> {
+        let start = v.find(&format!("<{name}>"))? + name.len() + 2;
+        let end = start + v.get(start..)?.find(&format!("</{name}>"))?;
+        Some(v.get(start..end)?.trim().to_owned())
+    };
+    let v = values
+        .iter()
+        .find(|v| tag(v, "pszAttributeName").is_some_and(|n| n.eq_ignore_ascii_case(attr)))?;
+    let version = tag(v, "dwVersion")?.parse().ok()?;
+    // ISO 8601 → GeneralizedTime digits for the existing parser.
+    let digits: String = tag(v, "ftimeLastOriginatingChange")?.chars().filter(char::is_ascii_digit).collect();
+    let last_change = parse_generalized_time(&digits)?;
+    Some(ReplMeta { version, last_change })
+}
+
 pub const OID_LINK_ATTRS: &[&str] = &["displayName", "msPKI-Cert-Template-OID", "msDS-OIDToGroupLink"];
 
 pub fn parse_oid_link(e: &RawEntry) -> Result<OidGroupLink> {
@@ -366,6 +385,20 @@ mod tests {
     use super::fixtures::*;
     use super::*;
     use crate::model::flags::uac;
+
+    #[test]
+    fn repl_meta_dsa_signature() {
+        let xml = |name: &str, ver: u32, t: &str| {
+            format!(
+                "<DS_REPL_ATTR_META_DATA>\n\t<pszAttributeName>{name}</pszAttributeName>\n\t<dwVersion>{ver}</dwVersion>\n\t<ftimeLastOriginatingChange>{t}</ftimeLastOriginatingChange>\n</DS_REPL_ATTR_META_DATA>\n\0"
+            )
+        };
+        let values = vec![xml("whenChanged", 9, "2025-01-01T00:00:00Z"), xml("dSASignature", 4, "2024-01-15T10:22:33Z")];
+        let m = repl_meta(&values, "dSASignature").unwrap();
+        assert_eq!(m.version, 4);
+        assert_eq!(m.last_change, parse_generalized_time("20240115102233.0Z").unwrap());
+        assert_eq!(repl_meta(&values, "missing"), None);
+    }
 
     #[test]
     fn user_account() {

@@ -19,3 +19,4 @@ inactive_days = 90                     # Inaktivität aktivierter Konten
 replication_slack_days = 14            # Zuschlag für lastLogonTimestamp-Replikation
 privileged_password_max_age_days = 365
 krbtgt_password_max_age_days = 180
+backup_max_age_days = 7                # letzte AD-Sicherung (dSASignature)
