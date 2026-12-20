@@ -3,7 +3,7 @@
 use crate::error::{AdqError, Result};
 use crate::ldap::RawEntry;
 use crate::model::flags::{pwd_properties, sam_account_type};
-use crate::model::pki::{CertAuthority, CertTemplate};
+use crate::model::pki::{CertAuthority, CertTemplate, OidGroupLink};
 use crate::model::time::{filetime_to_unix, parse_generalized_time};
 use crate::model::{
     Account, AccountKind, AdInterval, Bytes, FineGrainedPolicy, ForeignPrincipal, Group,
@@ -244,8 +244,19 @@ pub const TEMPLATE_ATTRS: &[&str] = &[
     "msPKI-RA-Signature",
     "pKIExtendedKeyUsage",
     "msPKI-Certificate-Application-Policy",
+    "msPKI-Certificate-Policy",
     "nTSecurityDescriptor",
 ];
+
+pub const OID_LINK_ATTRS: &[&str] = &["displayName", "msPKI-Cert-Template-OID", "msDS-OIDToGroupLink"];
+
+pub fn parse_oid_link(e: &RawEntry) -> Result<OidGroupLink> {
+    Ok(OidGroupLink {
+        oid: req_str(e, "msPKI-Cert-Template-OID")?,
+        display_name: opt_str(e, "displayName")?,
+        group_dn: req_str(e, "msDS-OIDToGroupLink")?,
+    })
+}
 
 fn sd_of(e: &RawEntry) -> Option<Bytes> {
     e.first_bytes("nTSecurityDescriptor").map(|b| Bytes(b.to_vec()))
@@ -272,6 +283,7 @@ pub fn parse_template(e: &RawEntry) -> Result<CertTemplate> {
         ra_signatures: e.first_u32("msPKI-RA-Signature")?.unwrap_or(0),
         ekus: e.strs("pKIExtendedKeyUsage")?,
         application_policies: e.strs("msPKI-Certificate-Application-Policy")?,
+        issuance_policies: e.strs("msPKI-Certificate-Policy")?,
         security_descriptor: sd_of(e),
     })
 }

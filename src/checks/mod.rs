@@ -222,6 +222,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(pki::Esc5),
         Box::new(pki::Esc9),
         Box::new(pki::Esc15),
+        Box::new(pki::Esc13),
     ]
 }
 

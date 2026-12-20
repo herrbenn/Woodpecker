@@ -38,6 +38,20 @@ pub struct Pki {
     /// CN=Certificate Templates container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub templates_container_sd: Option<Bytes>,
+    /// Issuance policies (CN=OID) linked to a group via msDS-OIDToGroupLink.
+    /// None = not read (older snapshot or no access).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oid_group_links: Option<Vec<OidGroupLink>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OidGroupLink {
+    /// msPKI-Cert-Template-OID
+    pub oid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// msDS-OIDToGroupLink
+    pub group_dn: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,6 +87,9 @@ pub struct CertTemplate {
     /// msPKI-Certificate-Application-Policy (v2+, takes precedence)
     #[serde(default)]
     pub application_policies: Vec<String>,
+    /// msPKI-Certificate-Policy: issuance policy OIDs (ESC13)
+    #[serde(default)]
+    pub issuance_policies: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_descriptor: Option<Bytes>,
 }

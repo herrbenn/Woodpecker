@@ -1,5 +1,5 @@
 //! Category "Zertifikatsdienste (AD CS)": certificate template and PKI object
-//! misconfigurations that are visible via LDAP (ESC1–5, ESC9, ESC15).
+//! misconfigurations that are visible via LDAP (ESC1–5, ESC9, ESC13, ESC15).
 //! Not covered (need CA registry/RPC/HTTP): ESC6, ESC7, ESC8, ESC10, ESC11.
 
 use std::collections::BTreeSet;
@@ -13,6 +13,7 @@ use crate::model::sd::{Guid, SecurityDescriptor, rights as r};
 const REF_CPO: &str = "https://specterops.io/wp-content/uploads/sites/3/2022/06/Certified_Pre-Owned.pdf";
 const REF_ESC9: &str = "https://research.ifcr.dk/certipy-4-0-esc9-esc10-bloodhound-gui-new-authentication-and-request-methods-and-more-7237d88061f7";
 const REF_ESC15: &str = "https://trustedsec.com/blog/ekuwu-not-just-another-ad-cs-esc";
+const REF_ESC13: &str = "https://posts.specterops.io/adcs-esc13-abuse-technique-fda4272fbd53";
 
 /// Certificate-Enrollment and Certificate-AutoEnrollment extended rights.
 const ENROLL: Guid = Guid::from_fields(0x0e10_c968, 0x78fb, 0x11d2, [0x90, 0xd4, 0x00, 0xc0, 0x4f, 0x79, 0xdc, 0x55]);
@@ -377,13 +378,93 @@ impl Check for Esc15 {
     }
 }
 
+// ---------------------------------------------------------------- PKI-008 / ESC13
+
+pub struct Esc13;
+
+static PKI_008: CheckMeta = CheckMeta {
+    id: "PKI-008",
+    title: "ESC13: Ausstellungsrichtlinie einer Vorlage ist mit einer AD-Gruppe verknüpft",
+    category: Category::Pki,
+    rationale: "Ist eine Ausstellungsrichtlinie (Issuance Policy) per msDS-OIDToGroupLink an eine \
+                Gruppe gebunden, erhält jeder, der sich mit einem Zertifikat dieser Vorlage \
+                anmeldet, die Rechte dieser Gruppe – ohne Mitglied zu sein. Darf ein nicht \
+                privilegierter Principal die Vorlage registrieren, ist das eine Rechteausweitung.",
+    recommendation: "Registrierungsrechte der Vorlage auf die Konten beschränken, die die \
+                     Gruppenrechte tatsächlich haben sollen, oder die Verknüpfung \
+                     msDS-OIDToGroupLink entfernen.",
+    references: &[REF_ESC13],
+};
+
+impl Check for Esc13 {
+    fn meta(&self) -> &'static CheckMeta {
+        &PKI_008
+    }
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let pki = match pki(ctx) {
+            Ok(p) => p,
+            Err(o) => return o,
+        };
+        let Some(links) = &pki.oid_group_links else {
+            return Outcome::NotApplicable("Ausstellungsrichtlinien (CN=OID) nicht erfasst.".into());
+        };
+        let p = Principals::new(ctx);
+        let mut affected = Vec::new();
+        let mut unread = Vec::new();
+        let mut tier0_group = false;
+        for (t, cas) in published(pki) {
+            if !(t.client_auth() && t.issued_unattended()) {
+                continue;
+            }
+            let groups: Vec<&str> = links
+                .iter()
+                .filter(|l| t.issuance_policies.contains(&l.oid))
+                .map(|l| l.group_dn.as_str())
+                .collect();
+            if groups.is_empty() {
+                continue;
+            }
+            let Some(a) = access(&p, t.security_descriptor.as_ref()) else {
+                unread.push(t.name.as_str());
+                continue;
+            };
+            if a.enroll.is_empty() {
+                continue;
+            }
+            tier0_group |= groups.iter().any(|dn| {
+                ctx.snap.groups.iter().any(|g| g.dn.eq_ignore_ascii_case(dn) && p.is_tier0(&g.sid))
+            });
+            affected.push(AffectedObject::new(
+                t.display_name.clone().unwrap_or_else(|| t.name.clone()),
+                t.dn.clone(),
+                format!("Gruppe: {}; Registrieren: {}; CA: {}", groups.join(", "), join(&a.enroll), cas.join(", ")),
+            ));
+        }
+        if affected.is_empty() {
+            return if unread.is_empty() {
+                Outcome::Pass
+            } else {
+                Outcome::NotApplicable(format!("Berechtigungen nicht lesbar: {}", unread.join(", ")))
+            };
+        }
+        Outcome::Finding {
+            severity: if tier0_group { Severity::Critical } else { Severity::High },
+            summary: format!(
+                "{} Vorlagen verleihen über eine verknüpfte Ausstellungsrichtlinie Gruppenrechte.",
+                affected.len()
+            ),
+            affected,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
     use super::*;
     use crate::config::Thresholds;
     use crate::model::Snapshot;
-    use crate::model::pki::{CertAuthority, name_flag};
+    use crate::model::pki::{CertAuthority, OidGroupLink, name_flag};
     use crate::model::sd::build;
     use crate::model::sid::well_known as wk;
 
@@ -403,6 +484,7 @@ mod tests {
             ra_signatures: 0,
             ekus: ekus.iter().map(|s| (*s).to_owned()).collect(),
             application_policies: vec![],
+            issuance_policies: vec![],
             security_descriptor: Some(Bytes(sd)),
         }
     }
@@ -420,6 +502,7 @@ mod tests {
             templates,
             ntauth_sd: None,
             templates_container_sd: None,
+            oid_group_links: Some(vec![]),
         });
         snap
     }
@@ -526,6 +609,26 @@ mod tests {
         let sd = build::sd(&da(), &[build::allow_object(&wk::authenticated_users(), r::WRITE_PROP, name_flag_attr)]);
         let t = template("AttrWrite", &[eku::CLIENT_AUTH], 0, sd);
         assert!(matches!(run(&Esc4, &snap_with(vec![t])), Outcome::Finding { .. }));
+    }
+
+    #[test]
+    fn esc13_linked_policy() {
+        let mut t = template("Linked", &[eku::CLIENT_AUTH], 0, domain_users_enroll());
+        t.issuance_policies = vec!["1.2.3.4".into()];
+        let mut snap = snap_with(vec![t]);
+        assert_eq!(run(&Esc13, &snap), Outcome::Pass);
+
+        let da_dn = snap.groups.iter().find(|g| g.sid == da()).unwrap().dn.clone();
+        snap.pki.as_mut().unwrap().oid_group_links =
+            Some(vec![OidGroupLink { oid: "1.2.3.4".into(), display_name: None, group_dn: da_dn }]);
+        let Outcome::Finding { severity, affected, .. } = run(&Esc13, &snap) else {
+            panic!("ESC13 erwartet")
+        };
+        assert_eq!(severity, Severity::Critical);
+        assert!(affected[0].detail.contains("Domain Users"));
+
+        snap.pki.as_mut().unwrap().oid_group_links = None;
+        assert!(matches!(run(&Esc13, &snap), Outcome::NotApplicable(_)));
     }
 
     #[test]

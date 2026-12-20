@@ -3,7 +3,7 @@
 Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
 Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
 
-Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 43 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 44 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -53,6 +53,7 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | PKI-005 | ESC5: Gefährliche Rechte auf CA-Objekt, NTAuthCertificates, Vorlagen-Container |
 | PKI-006 | ESC9: Anmelde-Vorlage ohne Sicherheitserweiterung |
 | PKI-007 | ESC15 (EKUwu): Schema-v1-Vorlage mit frei wählbarem Antragsteller |
+| PKI-008 | ESC13: Ausstellungsrichtlinie einer Vorlage ist mit einer AD-Gruppe verknüpft |
 
 ## Benutzung
 

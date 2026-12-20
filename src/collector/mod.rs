@@ -441,6 +441,28 @@ fn collect_pki<D: Directory + ?Sized>(dir: &mut D, config_nc: &str, warnings: &m
             return None;
         }
     }
+    let oid_req = SearchRequest::new(
+        &format!("CN=OID,{pks}"),
+        Scope::OneLevel,
+        "(&(objectClass=msPKI-Enterprise-Oid)(msDS-OIDToGroupLink=*))",
+        parse::OID_LINK_ATTRS,
+    );
+    pki.oid_group_links = match dir.search(&oid_req) {
+        Ok(v) => Some(
+            v.iter()
+                .filter_map(|e| {
+                    parse::parse_oid_link(e)
+                        .map_err(|err| warnings.push(format!("Ausstellungsrichtlinie übersprungen: {err}")))
+                        .ok()
+                })
+                .collect(),
+        ),
+        Err(AdqError::NoSuchObject(_)) => Some(Vec::new()),
+        Err(e) => {
+            warnings.push(format!("Ausstellungsrichtlinien (CN=OID) nicht lesbar: {e}"));
+            None
+        }
+    };
     pki.ntauth_sd = read_sd(dir, &format!("CN=NTAuthCertificates,{pks}"), warnings);
     pki.templates_container_sd = read_sd(dir, &templates_dn, warnings);
     Some(pki)
@@ -743,10 +765,22 @@ mod tests {
                 .with("msPKI-Certificate-Name-Flag", &["1"])
                 // Negative int32 as AD returns it for high bits.
                 .with("msPKI-Enrollment-Flag", &["-2147483648"])
-                .with("pKIExtendedKeyUsage", &["1.3.6.1.5.5.7.3.1"])],
+                .with("pKIExtendedKeyUsage", &["1.3.6.1.5.5.7.3.1"])
+                .with("msPKI-Certificate-Policy", &["1.2.3.4"])],
+        );
+        d.add(
+            &format!("CN=OID,{pks}"),
+            Scope::OneLevel,
+            None,
+            vec![RawEntry::new("CN=1.ABC")
+                .with("msPKI-Cert-Template-OID", &["1.2.3.4"])
+                .with("msDS-OIDToGroupLink", &["CN=Linked,CN=Users,DC=corp,DC=example"])],
         );
         let snap = collect(&mut d, &root(), meta(), &mut |_| {}).unwrap();
         let pki = snap.pki.unwrap();
+        assert_eq!(pki.templates[0].issuance_policies, vec!["1.2.3.4"]);
+        let links = pki.oid_group_links.as_deref().unwrap();
+        assert_eq!(links[0].group_dn, "CN=Linked,CN=Users,DC=corp,DC=example");
         assert_eq!(pki.authorities[0].templates, vec!["User", "WebServer"]);
         assert_eq!(pki.authorities[0].security_descriptor, Some(Bytes(vec![9])));
         let t = &pki.templates[0];
