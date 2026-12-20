@@ -232,6 +232,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(pki::Esc15),
         Box::new(pki::Esc13),
         Box::new(gpo::GppPasswords),
+        Box::new(gpo::LinkedGpoRights),
     ]
 }
 

@@ -6,7 +6,7 @@ use crate::model::flags::{pwd_properties, sam_account_type};
 use crate::model::pki::{CertAuthority, CertTemplate, OidGroupLink};
 use crate::model::time::{filetime_to_unix, parse_generalized_time};
 use crate::model::{
-    Account, AccountKind, AdInterval, Bytes, FineGrainedPolicy, ForeignPrincipal, Group,
+    Account, AccountKind, AdInterval, Bytes, FineGrainedPolicy, ForeignPrincipal, Gpo, Group,
     PasswordPolicy, ReplMeta, Sid, Trust,
 };
 
@@ -275,6 +275,41 @@ pub fn repl_meta(values: &[String], attr: &str) -> Option<ReplMeta> {
     Some(ReplMeta { version, last_change })
 }
 
+pub const GPO_ATTRS: &[&str] = &["cn", "displayName", "nTSecurityDescriptor"];
+
+pub fn parse_gpo(e: &RawEntry) -> Result<Gpo> {
+    Ok(Gpo {
+        guid: req_str(e, "cn")?.to_ascii_uppercase(),
+        name: opt_str(e, "displayName")?,
+        dn: e.dn.clone(),
+        security_descriptor: sd_of(e),
+    })
+}
+
+/// GPO GUIDs ("{…}", upper case) of enabled links in a gPLink value:
+/// `[LDAP://cn={GUID},cn=policies,cn=system,DC=…;0][…;1]` (flag 1 = link disabled).
+pub fn gp_link_guids(gp_link: &str) -> Vec<String> {
+    gp_link
+        .split('[')
+        .filter_map(|part| {
+            let body = part.trim_end().strip_suffix(']')?;
+            let (path, flags) = body.rsplit_once(';')?;
+            if flags.trim().parse::<u32>().ok()? & 1 != 0 {
+                return None;
+            }
+            let dn = strip_prefix_ci(path, "LDAP://")?;
+            let cn = strip_prefix_ci(dn.split(',').next()?, "cn=")?;
+            Some(cn.to_ascii_uppercase())
+        })
+        .collect()
+}
+
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    s.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .and_then(|_| s.get(prefix.len()..))
+}
+
 pub const OID_LINK_ATTRS: &[&str] = &["displayName", "msPKI-Cert-Template-OID", "msDS-OIDToGroupLink"];
 
 pub fn parse_oid_link(e: &RawEntry) -> Result<OidGroupLink> {
@@ -393,6 +428,16 @@ mod tests {
     use super::fixtures::*;
     use super::*;
     use crate::model::flags::uac;
+
+    #[test]
+    fn gp_link_parsing() {
+        let v = "[LDAP://cn={31b2f340-016d-11d2-945f-00c04fb984f9},cn=policies,cn=system,DC=corp,DC=example;0]\
+                 [LDAP://CN={AAAA},CN=Policies,CN=System,DC=corp,DC=example;1]\
+                 [LDAP://cn={BBBB},cn=policies,cn=system,DC=corp,DC=example;2]";
+        assert_eq!(gp_link_guids(v), vec!["{31B2F340-016D-11D2-945F-00C04FB984F9}", "{BBBB}"]);
+        assert!(gp_link_guids(" ").is_empty());
+        assert!(gp_link_guids("[garbage]").is_empty());
+    }
 
     #[test]
     fn password_attribute_names_only() {

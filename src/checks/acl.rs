@@ -128,6 +128,8 @@ pub enum Target {
     Group,
     User,
     Computer,
+    /// groupPolicyContainer: any write lets the trustee run code where it applies.
+    Gpo,
 }
 
 impl Target {
@@ -177,6 +179,8 @@ pub fn dangerous_rights(ace: &Ace, t: Target) -> Vec<&'static str> {
                         Some("WriteProperty msDS-AllowedToActOnBehalfOfOtherIdentity")
                     }
                     guids::GP_LINK if t == Target::DomainRoot => Some("WriteProperty gPLink"),
+                    // e.g. gPCFileSysPath (redirects the policy to another share).
+                    _ if t == Target::Gpo => Some("WriteProperty (GPO-Attribut)"),
                     _ => None,
                 };
                 out.extend(attr);
@@ -192,12 +196,12 @@ pub fn dangerous_rights(ace: &Ace, t: Target) -> Vec<&'static str> {
     out
 }
 
-struct TargetObj<'a> {
-    name: String,
-    dn: String,
-    sid: Option<&'a Sid>,
-    kind: Target,
-    sd: Option<&'a Bytes>,
+pub(super) struct TargetObj<'a> {
+    pub(super) name: String,
+    pub(super) dn: String,
+    pub(super) sid: Option<&'a Sid>,
+    pub(super) kind: Target,
+    pub(super) sd: Option<&'a Bytes>,
 }
 
 fn domain_root<'a>(ctx: &Context<'a>) -> TargetObj<'a> {
@@ -266,7 +270,7 @@ const NOT_READ: &str = "Security Descriptors nicht erfasst (Snapshot vor Version
                         fehlende Leserechte, siehe Hinweise zur Datenerfassung).";
 
 /// Common evaluation of dangerous rights for non-Tier-0 principals.
-fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut severity: Severity) -> Outcome {
+pub(super) fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut severity: Severity) -> Outcome {
     let p = Principals::new(ctx);
     let mut affected = Vec::new();
     let mut read = 0usize;
@@ -290,6 +294,13 @@ fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut severity: Se
             ));
         }
         let mut grants: BTreeMap<Sid, (BTreeSet<&str>, bool)> = BTreeMap::new();
+        // GPO owners (often delegated GPO creators) implicitly hold WriteDacl.
+        // Other targets: owners are ACL-005.
+        if t.kind == Target::Gpo
+            && let Some(o) = sd.owner.as_ref().filter(|o| !p.is_tier0(o))
+        {
+            grants.entry(o.clone()).or_default().0.insert("Besitzer");
+        }
         for ace in sd.allow_aces() {
             let Some(sid) = &ace.sid else { continue };
             if p.is_tier0(sid) || Some(sid) == t.sid {

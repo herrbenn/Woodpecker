@@ -50,6 +50,9 @@ pub struct Snapshot {
     /// SYSVOL scan over SMB; None = not scanned (unreachable or older snapshot).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sysvol: Option<Sysvol>,
+    /// GPOs from CN=Policies,CN=System; None = not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_policy: Option<GroupPolicy>,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -103,6 +106,28 @@ pub struct DomainInfo {
     /// through the AD backup API changes it. None = not readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_meta: Option<ReplMeta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct GroupPolicy {
+    pub gpos: Vec<Gpo>,
+    /// GPO GUIDs (cn, "{…}") with an enabled link on the domain root.
+    #[serde(default)]
+    pub domain_links: Vec<String>,
+    /// GPO GUIDs with an enabled link on OU=Domain Controllers.
+    #[serde(default)]
+    pub dc_ou_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Gpo {
+    /// cn = "{GUID}" (also the SYSVOL folder name)
+    pub guid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub dn: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_descriptor: Option<Bytes>,
 }
 
 /// Result of scanning \\<DC>\SYSVOL\<domain>\Policies.
@@ -386,6 +411,7 @@ mod tests {
             fine_grained_policies: vec![],
             pki: None,
             sysvol: None,
+            group_policy: None,
             warnings: vec!["Testwarnung".into()],
         }
     }

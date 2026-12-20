@@ -17,7 +17,7 @@ use crate::model::sid::well_known::{
     RID_ENTERPRISE_ADMINS, RID_GROUP_POLICY_CREATOR_OWNERS, RID_SCHEMA_ADMINS,
 };
 use crate::model::{
-    Account, Bytes, DomainInfo, ForestInfo, Group, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot, pki::Pki,
+    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot, pki::Pki,
 };
 
 /// Safety net against servers that never finish a range sequence.
@@ -153,6 +153,9 @@ pub fn collect<D: Directory + ?Sized>(
     progress("AD CS: Zertifizierungsstellen und Vorlagen …");
     let pki = collect_pki(dir, &root.config_nc, &mut warnings);
 
+    progress("Gruppenrichtlinienobjekte und Verknüpfungen …");
+    let group_policy = collect_gpos(dir, domain_dn, &mut warnings);
+
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -191,6 +194,7 @@ pub fn collect<D: Directory + ?Sized>(
         fine_grained_policies,
         pki,
         sysvol: None,
+        group_policy,
         warnings,
     })
 }
@@ -478,6 +482,37 @@ fn collect_pki<D: Directory + ?Sized>(dir: &mut D, config_nc: &str, warnings: &m
     pki.ntauth_sd = read_sd(dir, &format!("CN=NTAuthCertificates,{pks}"), warnings);
     pki.templates_container_sd = read_sd(dir, &templates_dn, warnings);
     Some(pki)
+}
+
+/// GPO objects with owner + DACL and the links on the domain root and on
+/// OU=Domain Controllers. Unreadable GPO container → warning and None.
+fn collect_gpos<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str, warnings: &mut Vec<String>) -> Option<GroupPolicy> {
+    let base = format!("CN=Policies,CN=System,{domain_dn}");
+    let entries = match onelevel_with_sd(dir, &base, "(objectClass=groupPolicyContainer)", parse::GPO_ATTRS) {
+        Ok(v) => v,
+        Err(e) => {
+            warnings.push(format!("Gruppenrichtlinienobjekte nicht lesbar: {e}"));
+            return None;
+        }
+    };
+    let mut gp = GroupPolicy::default();
+    for e in &entries {
+        match parse::parse_gpo(e) {
+            Ok(g) => gp.gpos.push(g),
+            Err(err) => warnings.push(format!("GPO übersprungen: {err}")),
+        }
+    }
+    let mut links = |dn: &str| match base_entry(dir, dn, &["gPLink"]) {
+        Ok(Some(e)) => e.first_str("gPLink").ok().flatten().map(parse::gp_link_guids).unwrap_or_default(),
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            warnings.push(format!("gPLink von {dn} nicht lesbar: {err}"));
+            Vec::new()
+        }
+    };
+    gp.domain_links = links(domain_dn);
+    gp.dc_ou_links = links(&format!("OU=Domain Controllers,{domain_dn}"));
+    Some(gp)
 }
 
 /// One-level search with owner + DACL; a missing container is an empty list.
