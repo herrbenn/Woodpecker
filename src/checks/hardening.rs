@@ -9,6 +9,8 @@ use crate::model::{Account, AccountKind, Sid};
 const REF_GUEST: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/accounts-guest-account-status";
 const REF_PRIMARY_GROUP: &str = "https://learn.microsoft.com/de-de/windows/win32/adschema/a-primarygroupid";
 const REF_PRE_WIN2K: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/understand-security-groups#pre-windows-2000-compatible-access";
+const REF_UNIX_PWD: &str = "https://learn.microsoft.com/de-de/windows/win32/adschema/a-unixuserpassword";
+const REF_DC_PWD: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/domain-member-maximum-machine-account-password-age";
 const REF_BACKUP: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/ad-forest-recovery-backing-up-a-full-server";
 const REF_DS_HEURISTICS: &str = "https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled";
 
@@ -348,6 +350,103 @@ impl Check for LastBackup {
     }
 }
 
+// ---------------------------------------------------------------- HYG-010
+
+pub struct PasswordAttributes;
+
+static HYG_010: CheckMeta = CheckMeta {
+    id: "HYG-010",
+    title: "Kennwort-Attribute gesetzt (userPassword, unixUserPassword, msSFU30Password)",
+    category: Category::AccountHygiene,
+    rationale: "Diese Attribute stammen aus UNIX-/LDAP-Integrationen und enthalten oft das \
+                Kennwort im Klartext oder als schwachen Hash. Sie sind meist für alle \
+                authentifizierten Benutzer lesbar.",
+    recommendation: "Attribute leeren, die betroffenen Kennwörter ändern und die Anwendung, \
+                     die sie schreibt, auf sichere Authentifizierung umstellen.",
+    references: &[REF_UNIX_PWD],
+};
+
+impl Check for PasswordAttributes {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_010
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let idx: Vec<usize> = (0..ctx.snap.accounts.len())
+            .filter(|&i| !ctx.snap.accounts[i].password_attributes.is_empty())
+            .collect();
+        if idx.is_empty() {
+            return Outcome::Pass;
+        }
+        let privileged = idx.iter().any(|&i| ctx.is_privileged(i));
+        let hits: Vec<&Account> = idx.iter().map(|&i| &ctx.snap.accounts[i]).collect();
+        Outcome::Finding {
+            severity: if privileged { Severity::High } else { Severity::Medium },
+            summary: format!("{} Konten haben ein Kennwort-Attribut gesetzt.", hits.len()),
+            affected: hits
+                .iter()
+                .map(|a| AffectedObject::new(a.sam.clone(), a.dn.clone(), a.password_attributes.join(", ")))
+                .collect(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- DOM-011
+
+pub struct StaleDcPassword;
+
+/// DCs change their machine password every 30 days (default); 45 leaves slack.
+const DC_PASSWORD_MAX_AGE_DAYS: i64 = 45;
+
+static DOM_011: CheckMeta = CheckMeta {
+    id: "DOM-011",
+    title: "Domain Controller mit veraltetem Computerkennwort",
+    category: Category::DomainConfiguration,
+    rationale: "Ein DC ändert sein Computerkennwort standardmäßig alle 30 Tage. Ein deutlich \
+                älteres Kennwort deutet auf einen nicht mehr existierenden DC (Metadaten nicht \
+                bereinigt), Replikationsprobleme oder abgeschaltete Kennwortänderung hin.",
+    recommendation: "Nicht mehr vorhandene DCs per Metadatenbereinigung entfernen; bei aktiven \
+                     DCs Replikation (repadmin /replsummary) und die Richtlinie \
+                     „Änderungen von Computerkontokennwörtern deaktivieren“ prüfen.",
+    references: &[REF_DC_PWD],
+};
+
+impl Check for StaleDcPassword {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_011
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let affected: Vec<AffectedObject> = ctx
+            .snap
+            .accounts
+            .iter()
+            .filter(|a| a.is_domain_controller() && a.is_enabled())
+            .filter_map(|a| {
+                let detail = match a.pwd_last_set {
+                    None => "Kennwort nie gesetzt".to_owned(),
+                    Some(t) if ctx.age_days(t) > DC_PASSWORD_MAX_AGE_DAYS => {
+                        format!("Kennwort zuletzt am {} geändert (vor {} Tagen)", format_date(t), ctx.age_days(t))
+                    }
+                    Some(_) => return None,
+                };
+                Some(AffectedObject::new(a.sam.clone(), a.dn.clone(), detail))
+            })
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Medium,
+            summary: format!(
+                "{} Domain Controller haben ihr Computerkennwort seit über {DC_PASSWORD_MAX_AGE_DAYS} Tagen nicht geändert.",
+                affected.len()
+            ),
+            affected,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
@@ -462,5 +561,31 @@ mod tests {
         snap.domain.backup_meta = Some(ReplMeta { version: 1, last_change: days_ago(900) });
         let Outcome::Finding { affected, .. } = run(&LastBackup, &snap) else { panic!("Fund erwartet") };
         assert!(affected[0].detail.contains("nie gesichert"));
+    }
+
+    #[test]
+    fn password_attributes() {
+        let mut snap = base();
+        assert_eq!(run(&PasswordAttributes, &snap), Outcome::Pass);
+        let mut u = user("legacy", 4000);
+        u.password_attributes = vec!["unixUserPassword".into()];
+        snap.accounts.push(u);
+        assert_eq!(sev(run(&PasswordAttributes, &snap)), Severity::Medium);
+        let admin = idx(&snap, "Administrator");
+        snap.accounts[admin].password_attributes = vec!["userPassword".into()];
+        assert_eq!(sev(run(&PasswordAttributes, &snap)), Severity::High);
+    }
+
+    #[test]
+    fn stale_dc_password() {
+        let mut snap = base();
+        let mut dc = computer("DC9", 4001);
+        dc.uac = uac::SERVER_TRUST_ACCOUNT;
+        dc.pwd_last_set = Some(days_ago(10));
+        snap.accounts.push(dc);
+        assert_eq!(run(&StaleDcPassword, &snap), Outcome::Pass);
+        let i = idx(&snap, "DC9$");
+        snap.accounts[i].pwd_last_set = Some(days_ago(200));
+        assert_eq!(sev(run(&StaleDcPassword, &snap)), Severity::Medium);
     }
 }

@@ -45,6 +45,7 @@ pub fn user(sam: &str, rid: u32) -> Account {
         windows_laps_expiration: None,
         security_descriptor: None,
         description: None,
+        password_attributes: vec![],
     }
 }
 

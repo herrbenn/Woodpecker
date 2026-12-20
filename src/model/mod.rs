@@ -173,6 +173,10 @@ pub struct Account {
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Names (never values) of set attributes that often hold plaintext
+    /// passwords: userPassword, unixUserPassword, msSFU30Password.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub password_attributes: Vec<String>,
     pub uac: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_group_rid: Option<u32>,
@@ -342,6 +346,7 @@ mod tests {
                 windows_laps_expiration: None,
                 security_descriptor: None,
                 description: None,
+                password_attributes: vec![],
             }],
             groups: vec![],
             foreign_principals: vec![],

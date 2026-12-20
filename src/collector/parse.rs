@@ -35,7 +35,12 @@ const ACCOUNT_ATTRS_BASE: &[&str] = &[
     "userPrincipalName",
     "displayName",
     "description",
+    "userPassword",
+    "unixUserPassword",
+    "msSFU30Password",
 ];
+/// Only their presence is recorded; the values are never stored or printed.
+const PASSWORD_ATTRS: &[&str] = &["userPassword", "unixUserPassword", "msSFU30Password"];
 pub const ATTR_LEGACY_LAPS: &str = "ms-Mcs-AdmPwdExpirationTime";
 pub const ATTR_WINDOWS_LAPS: &str = "msLAPS-PasswordExpirationTime";
 
@@ -180,6 +185,7 @@ pub fn parse_account(e: &RawEntry) -> Result<Account> {
         windows_laps_expiration: filetime(e, ATTR_WINDOWS_LAPS)?,
         security_descriptor: None,
         description: opt_str(e, "description")?,
+        password_attributes: PASSWORD_ATTRS.iter().filter(|a| e.has(a)).map(|a| (*a).to_owned()).collect(),
     })
 }
 
@@ -385,6 +391,14 @@ mod tests {
     use super::fixtures::*;
     use super::*;
     use crate::model::flags::uac;
+
+    #[test]
+    fn password_attribute_names_only() {
+        let e = user("legacy", 1200, uac::NORMAL_ACCOUNT).with("unixUserPassword", &["Geheim123"]);
+        let a = parse_account(&e).unwrap();
+        assert_eq!(a.password_attributes, vec!["unixUserPassword"]);
+        assert!(!serde_json::to_string(&a).unwrap().contains("Geheim123"));
+    }
 
     #[test]
     fn repl_meta_dsa_signature() {

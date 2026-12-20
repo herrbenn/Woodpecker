@@ -3,7 +3,7 @@
 Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
 Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
 
-Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 45 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 47 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -32,6 +32,7 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | HYG-007 | sIDHistory |
 | HYG-008 | Gastkonto aktiviert |
 | HYG-009 | Kennwort-Hinweise im Beschreibungsfeld |
+| HYG-010 | Kennwort-Attribute gesetzt (userPassword, unixUserPassword, msSFU30Password) |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -42,6 +43,7 @@ Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](AR
 | DOM-008 | Prä-Windows 2000 kompatibler Zugriff (Everyone/Anonym/Authenticated Users) |
 | DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | DOM-010 | Letzte AD-Sicherung (dSASignature) |
+| DOM-011 | Domain Controller mit veraltetem Computerkennwort |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
