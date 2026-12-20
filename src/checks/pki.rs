@@ -44,10 +44,9 @@ fn access(p: &Principals, raw: Option<&Bytes>) -> Option<Access> {
         if full || (ext && matches!(ace.object_type, None | Some(ENROLL) | Some(AUTO_ENROLL))) {
             a.enroll.insert(p.name(sid));
         }
-        if full
-            || m & (r::WRITE_DAC | r::WRITE_OWNER | r::GENERIC_WRITE) != 0
-            || (m & r::WRITE_PROP != 0 && ace.object_type.is_none())
-        {
+        // Any WriteProperty counts, also object-scoped: one attribute (name flag,
+        // EKUs, cACertificate …) is enough for ESC4/ESC5.
+        if full || m & (r::WRITE_DAC | r::WRITE_OWNER | r::GENERIC_WRITE | r::WRITE_PROP) != 0 {
             a.write.insert(p.name(sid));
         }
     }
@@ -287,19 +286,25 @@ impl Check for Esc5 {
             pki.templates_container_sd.as_ref(),
         ));
         let mut affected = Vec::new();
+        let mut unread = Vec::new();
         for (name, dn, sd) in objects {
-            if let Some(a) = access(&p, sd).filter(|a| !a.write.is_empty()) {
-                affected.push(AffectedObject::new(name, dn, format!("Ändern: {}", join(&a.write))));
+            match access(&p, sd) {
+                None => unread.push(name),
+                Some(a) if !a.write.is_empty() => {
+                    affected.push(AffectedObject::new(name, dn, format!("Ändern: {}", join(&a.write))));
+                }
+                Some(_) => {}
             }
         }
+        let unread_note = (!unread.is_empty()).then(|| format!("Berechtigungen nicht lesbar: {}", unread.join(", ")));
         if affected.is_empty() {
-            return Outcome::Pass;
+            return unread_note.map_or(Outcome::Pass, Outcome::NotApplicable);
         }
-        Outcome::Finding {
-            severity: Severity::High,
-            summary: format!("{} PKI-Objekte sind durch nicht privilegierte Principals änderbar.", affected.len()),
-            affected,
+        let mut summary = format!("{} PKI-Objekte sind durch nicht privilegierte Principals änderbar.", affected.len());
+        if let Some(n) = unread_note {
+            summary = format!("{summary} {n}.");
         }
+        Outcome::Finding { severity: Severity::High, summary, affected }
     }
 }
 
@@ -512,5 +517,20 @@ mod tests {
             panic!("ESC5 erwartet")
         };
         assert_eq!(affected[0].name, "NTAuthCertificates");
+    }
+
+    #[test]
+    fn esc4_object_scoped_write_property() {
+        // WriteProperty on msPKI-Certificate-Name-Flag only (schemaIDGUID).
+        let name_flag_attr = Guid::from_fields(0xea1d_ddc4, 0x60ff, 0x416e, [0x8c, 0xc0, 0x17, 0xce, 0xe5, 0x34, 0xbc, 0xe7]);
+        let sd = build::sd(&da(), &[build::allow_object(&wk::authenticated_users(), r::WRITE_PROP, name_flag_attr)]);
+        let t = template("AttrWrite", &[eku::CLIENT_AUTH], 0, sd);
+        assert!(matches!(run(&Esc4, &snap_with(vec![t])), Outcome::Finding { .. }));
+    }
+
+    #[test]
+    fn esc5_unreadable_is_not_pass() {
+        // snap_with leaves all three ESC5 SDs as None.
+        assert!(matches!(run(&Esc5, &snap_with(vec![])), Outcome::NotApplicable(_)));
     }
 }
