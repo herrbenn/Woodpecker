@@ -138,6 +138,18 @@ pub struct Sysvol {
     /// Folders or files that could not be read (access denied, I/O error).
     pub unreadable: u32,
     pub gpp_passwords: Vec<GppPassword>,
+    /// Scripts with patterns that typically carry a plaintext password.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub script_hints: Vec<ScriptHint>,
+}
+
+/// A script in SYSVOL that looks like it contains a password. Only the kind
+/// of match is kept, never the line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptHint {
+    /// Path relative to SYSVOL\<domain>, e.g. scripts\logon.bat
+    pub file: String,
+    pub hints: Vec<String>,
 }
 
 /// A GPP file with a non-empty cpassword (MS14-025). The value itself is

@@ -4,6 +4,7 @@ use super::acl::{Target, TargetObj, rights_outcome};
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
 
 const REF_MS14_025: &str = "https://learn.microsoft.com/de-de/security-updates/securitybulletins/2014/ms14-025";
+const REF_SCRIPTS: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/understand-sysvol";
 const REF_GPO_ACL: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory";
 
 /// "Name {GUID}" if the GPO name is known, else the GUID.
@@ -14,6 +15,56 @@ fn gpo_label(ctx: &Context<'_>, guid: &str) -> String {
         .and_then(|gp| gp.gpos.iter().find(|g| g.guid.eq_ignore_ascii_case(guid)))
         .and_then(|g| g.name.as_deref())
         .map_or_else(|| guid.to_owned(), |n| format!("{n} {guid}"))
+}
+
+// ---------------------------------------------------------------- GPO-003
+
+pub struct ScriptPasswords;
+
+static GPO_003: CheckMeta = CheckMeta {
+    id: "GPO-003",
+    title: "Mögliche Klartext-Kennwörter in Skripten auf SYSVOL/NETLOGON",
+    category: Category::GroupPolicy,
+    rationale: "Anmelde- und GPO-Skripte liegen in SYSVOL und sind für jeden Domänenbenutzer \
+                lesbar. Kennwörter darin (net use /user:, ConvertTo-SecureString -AsPlainText, \
+                Verbindungszeichenfolgen) sind damit für alle sichtbar.",
+    recommendation: "Gemeldete Dateien prüfen; Kennwörter entfernen und ändern. Laufwerke ohne \
+                     Kennwort per GPP zuordnen, Dienste über gMSA betreiben, Geheimnisse nicht in \
+                     Skripten ablegen.",
+    references: &[REF_SCRIPTS],
+};
+
+impl Check for ScriptPasswords {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_003
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(s) = &ctx.snap.sysvol else {
+            return Outcome::NotApplicable("SYSVOL nicht geprüft (nicht erreichbar oder älterer Snapshot).".into());
+        };
+        if s.script_hints.is_empty() {
+            return Outcome::Pass;
+        }
+        let affected = s
+            .script_hints
+            .iter()
+            .map(|h| {
+                // Policies\{GUID}\… → show the GPO name.
+                let owner = h
+                    .file
+                    .strip_prefix("Policies\\")
+                    .and_then(|r| r.split('\\').next())
+                    .map_or_else(|| "NETLOGON".to_owned(), |g| gpo_label(ctx, g));
+                AffectedObject::new(owner, h.file.clone(), format!("Muster: {} – Datei manuell prüfen", h.hints.join(", ")))
+            })
+            .collect::<Vec<_>>();
+        Outcome::Finding {
+            severity: Severity::Medium,
+            summary: format!("{} Skripte in SYSVOL enthalten Muster, die auf Kennwörter hindeuten.", affected.len()),
+            affected,
+        }
+    }
 }
 
 // ---------------------------------------------------------------- GPO-002
@@ -138,7 +189,7 @@ mod tests {
         let mut snap = base();
         assert!(matches!(GppPasswords.run(&Context::new(&snap, &t)), Outcome::NotApplicable(_)));
 
-        snap.sysvol = Some(Sysvol { files_scanned: 3, unreadable: 0, gpp_passwords: vec![] });
+        snap.sysvol = Some(Sysvol { files_scanned: 3, ..Default::default() });
         assert_eq!(GppPasswords.run(&Context::new(&snap, &t)), Outcome::Pass);
 
         snap.sysvol.as_mut().unwrap().gpp_passwords.push(GppPassword {
@@ -152,6 +203,24 @@ mod tests {
         };
         assert_eq!(severity, Severity::Critical);
         assert!(affected[0].detail.contains("Administrator"));
+    }
+
+    #[test]
+    fn script_passwords() {
+        use crate::model::ScriptHint;
+        let t = Thresholds::default();
+        let mut snap = base();
+        snap.sysvol = Some(Sysvol::default());
+        assert_eq!(ScriptPasswords.run(&Context::new(&snap, &t)), Outcome::Pass);
+        snap.sysvol.as_mut().unwrap().script_hints.push(ScriptHint {
+            file: "scripts\\logon.bat".into(),
+            hints: vec!["net use … /user:".into()],
+        });
+        let Outcome::Finding { severity, affected, .. } = ScriptPasswords.run(&Context::new(&snap, &t)) else {
+            panic!("Fund erwartet")
+        };
+        assert_eq!(severity, Severity::Medium);
+        assert_eq!(affected[0].name, "NETLOGON");
     }
 
     #[test]

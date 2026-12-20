@@ -48,7 +48,7 @@ pub fn collect_live(settings: &Settings, progress: &mut dyn FnMut(&str)) -> Resu
     let (dc, dom) = (&root.dns_host_name, &snap.domain.dns_name);
     // Both names end up in a UNC path: only strictly validated DNS names.
     if host_in_domain(dc, dom) {
-        match collector::sysvol::scan(Path::new(&format!(r"\\{dc}\SYSVOL\{dom}\Policies"))) {
+        match collector::sysvol::scan(Path::new(&format!(r"\\{dc}\SYSVOL\{dom}"))) {
             Ok(s) => snap.sysvol = Some(s),
             Err(e) => snap.warnings.push(format!(
                 "SYSVOL auf {dc} nicht lesbar ({e}); GPO-Checks nicht anwendbar. \
