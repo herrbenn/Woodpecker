@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::acl::Principals;
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
+use crate::model::flags::uac;
 use crate::model::sd::SecurityDescriptor;
 use crate::model::sid::well_known as wk;
 use crate::model::time::format_date;
@@ -15,6 +16,8 @@ const REF_PRIMARY_GROUP: &str = "https://learn.microsoft.com/de-de/windows/win32
 const REF_PRE_WIN2K: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/understand-security-groups#pre-windows-2000-compatible-access";
 const REF_UNIX_PWD: &str = "https://learn.microsoft.com/de-de/windows/win32/adschema/a-unixuserpassword";
 const REF_DC_PWD: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/domain-member-maximum-machine-account-password-age";
+const REF_BUILTIN_ADMIN: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/plan/security-best-practices/appendix-d--securing-built-in-administrator-accounts-in-active-directory";
+const REF_SMARTCARD: &str = "https://learn.microsoft.com/de-de/windows-server/security/credentials-protection-and-management/whats-new-in-credential-protection#rolling-public-key-only-users-ntlm-secrets";
 const REF_GMSA: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview";
 const REF_BACKUP: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/ad-forest-recovery-backing-up-a-full-server";
 const REF_DS_HEURISTICS: &str = "https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled";
@@ -463,6 +466,115 @@ impl Check for PrivilegedGmsaReaders {
     }
 }
 
+// ---------------------------------------------------------------- PRIV-008
+
+pub struct BuiltinAdminUsed;
+
+/// lastLogonTimestamp lags up to ~14 days; 35 days means "used last month".
+const BUILTIN_ADMIN_RECENT_DAYS: i64 = 35;
+
+static PRIV_008: CheckMeta = CheckMeta {
+    id: "PRIV-008",
+    title: "Eingebautes Administratorkonto wird regelmäßig verwendet",
+    category: Category::PrivilegedAccounts,
+    rationale: "Das Konto mit RID 500 lässt sich nicht sperren, ist allgemein bekannt und meist \
+                von mehreren Personen genutzt. Wird es im Alltag verwendet, fehlt die \
+                Nachvollziehbarkeit, und sein Kennwort liegt oft in vielen Händen.",
+    recommendation: "Für die Administration persönliche, benannte Admin-Konten verwenden; das \
+                     eingebaute Konto nur als Notfallkonto mit langem, sicher verwahrtem Kennwort.",
+    references: &[REF_BUILTIN_ADMIN],
+};
+
+impl Check for BuiltinAdminUsed {
+    fn meta(&self) -> &'static CheckMeta {
+        &PRIV_008
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let affected: Vec<AffectedObject> = ctx
+            .snap
+            .accounts
+            .iter()
+            .filter(|a| a.kind == AccountKind::User && a.rid() == Some(wk::RID_ADMINISTRATOR))
+            .filter_map(|a| {
+                let t = a.last_logon_timestamp?;
+                let age = ctx.age_days(t);
+                (age <= BUILTIN_ADMIN_RECENT_DAYS)
+                    .then(|| AffectedObject::account(a, format!("letzte Anmeldung am {} (vor {age} Tagen)", format_date(t))))
+            })
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Low,
+            summary: format!(
+                "Das eingebaute Administratorkonto wurde in den letzten {BUILTIN_ADMIN_RECENT_DAYS} Tagen verwendet."
+            ),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HYG-011
+
+pub struct SmartcardStaleHash;
+
+/// The NT hash of a smart-card-only account changes only when the flag is set
+/// again or the hash is rolled; older than a year = effectively permanent.
+const SMARTCARD_HASH_MAX_AGE_DAYS: i64 = 365;
+
+static HYG_011: CheckMeta = CheckMeta {
+    id: "HYG-011",
+    title: "Smartcard-pflichtige Konten mit altem Kennwort-Hash",
+    category: Category::AccountHygiene,
+    rationale: "Bei „Smartcard ist für interaktive Anmeldung erforderlich“ setzt AD ein zufälliges \
+                Kennwort, das sich danach nicht mehr ändert. Wer den NT-Hash einmal erbeutet, kann \
+                sich damit (Pass-the-Hash, NTLM) dauerhaft als dieses Konto anmelden.",
+    recommendation: "Ab Domänenfunktionsebene 2016 „Ablauf NTLM-Geheimnisse für Smartcard-Konten“ \
+                     (msDS-ExpirePasswordsOnSmartCardOnlyAccounts) aktivieren; sonst das Flag \
+                     regelmäßig aus- und wieder einschalten, um den Hash zu erneuern.",
+    references: &[REF_SMARTCARD],
+};
+
+impl Check for SmartcardStaleHash {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_011
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let mut severity = Severity::Medium;
+        let mut affected = Vec::new();
+        for (i, a) in ctx.accounts() {
+            if !a.is_enabled() || !a.has_flag(uac::SMARTCARD_REQUIRED) {
+                continue;
+            }
+            let detail = match a.pwd_last_set {
+                Some(t) if ctx.age_days(t) > SMARTCARD_HASH_MAX_AGE_DAYS => {
+                    format!("Kennwort-Hash seit {} unverändert", format_date(t))
+                }
+                Some(_) => continue,
+                None => "pwdLastSet = 0".to_owned(),
+            };
+            if ctx.is_privileged(i) {
+                severity = Severity::High;
+            }
+            affected.push(AffectedObject::account(a, detail));
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity,
+            summary: format!(
+                "{} Smartcard-pflichtige Konten haben einen Kennwort-Hash, der älter als {SMARTCARD_HASH_MAX_AGE_DAYS} Tage ist.",
+                affected.len()
+            ),
+            affected,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- DOM-011
 
 pub struct StaleDcPassword;
@@ -674,6 +786,33 @@ mod tests {
         let i = idx(&snap, "gmsa_sql$");
         snap.accounts[i].gmsa_readers = None;
         assert!(matches!(run(&PrivilegedGmsaReaders, &snap), Outcome::NotApplicable(_)));
+    }
+
+    #[test]
+    fn builtin_admin_used() {
+        let mut snap = base();
+        let a = idx(&snap, "Administrator");
+        snap.accounts[a].last_logon_timestamp = Some(days_ago(200));
+        assert_eq!(run(&BuiltinAdminUsed, &snap), Outcome::Pass);
+        snap.accounts[a].last_logon_timestamp = Some(days_ago(3));
+        assert_eq!(sev(run(&BuiltinAdminUsed, &snap)), Severity::Low);
+    }
+
+    #[test]
+    fn smartcard_stale_hash() {
+        let mut snap = base();
+        let mut u = user("sc_user", 4200);
+        u.uac |= uac::SMARTCARD_REQUIRED;
+        u.pwd_last_set = Some(days_ago(30));
+        snap.accounts.push(u);
+        assert_eq!(run(&SmartcardStaleHash, &snap), Outcome::Pass);
+        let i = idx(&snap, "sc_user");
+        snap.accounts[i].pwd_last_set = Some(days_ago(800));
+        assert_eq!(sev(run(&SmartcardStaleHash, &snap)), Severity::Medium);
+        let a = idx(&snap, "Administrator");
+        snap.accounts[a].uac |= uac::SMARTCARD_REQUIRED;
+        snap.accounts[a].pwd_last_set = Some(days_ago(800));
+        assert_eq!(sev(run(&SmartcardStaleHash, &snap)), Severity::High);
     }
 
     #[test]
