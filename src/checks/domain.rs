@@ -472,6 +472,106 @@ impl Check for Trusts {
     }
 }
 
+// ---------------------------------------------------------------- DOM-013
+
+pub struct DefaultContainers;
+
+static DOM_013: CheckMeta = CheckMeta {
+    id: "DOM-013",
+    title: "Neue Computer und Benutzer landen in den Standardcontainern",
+    category: Category::DomainConfiguration,
+    rationale: "Solange redircmp/redirusr nicht ausgeführt wurden, entstehen neue Computer in \
+                CN=Computers und neue Benutzer in CN=Users. An Container lassen sich keine GPOs \
+                verknüpfen: neue Geräte erhalten daher weder Härtung noch LAPS oder Firewall-\
+                Regeln, bis jemand sie verschiebt – und per Maschinenkonto-Kontingent angelegte \
+                Computer bleiben dort unbemerkt.",
+    recommendation: "Mit redircmp.exe bzw. redirusr.exe je eine OU mit passenden GPOs als \
+                     Standardziel festlegen.",
+    references: &["https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/redirect-users-computers-containers"],
+};
+
+impl Check for DefaultContainers {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_013
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let dom = &ctx.snap.domain.dn;
+        let Some(ou) = ctx.snap.org_units.as_ref().filter(|o| o.default_computers_dn.is_some() || o.default_users_dn.is_some()) else {
+            return Outcome::NotApplicable("wellKnownObjects nicht gelesen.".into());
+        };
+        let mut affected = Vec::new();
+        for (dn, default, what) in [
+            (&ou.default_computers_dn, format!("CN=Computers,{dom}"), "Computer"),
+            (&ou.default_users_dn, format!("CN=Users,{dom}"), "Benutzer"),
+        ] {
+            if dn.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(&default)) {
+                affected.push(AffectedObject::new(default.clone(), default, format!("Standardziel für neue {what}")));
+            }
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Low,
+            summary: format!("{} Standardcontainer nehmen neue Objekte auf, ohne dass GPOs greifen.", affected.len()),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- DOM-014
+
+pub struct UnprotectedOus;
+
+/// The report lists at most this many OUs; the summary carries the total.
+const MAX_LISTED_OUS: usize = 50;
+
+static DOM_014: CheckMeta = CheckMeta {
+    id: "DOM-014",
+    title: "Organisationseinheiten ohne Schutz vor versehentlichem Löschen",
+    category: Category::DomainConfiguration,
+    rationale: "Ohne die Sperre „Objekt vor versehentlichem Löschen schützen“ kann eine einzige \
+                Fehlbedienung oder ein Skript eine OU samt Konten, Gruppen und GPO-Verknüpfungen \
+                entfernen. Auch Angreifer löschen gezielt Strukturen, um die Wiederherstellung \
+                zu erschweren.",
+    recommendation: "Schutz für alle OUs setzen, z. B. Get-ADOrganizationalUnit -Filter * | \
+                     Set-ADObject -ProtectedFromAccidentalDeletion $true. Der AD-Papierkorb \
+                     (DOM-005) ergänzt, ersetzt den Schutz aber nicht.",
+    references: &["https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/get-started/adac/introduction-to-active-directory-administrative-center-enhancements--level-100-"],
+};
+
+impl Check for UnprotectedOus {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_014
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(ou) = &ctx.snap.org_units else {
+            return Outcome::NotApplicable("Organisationseinheiten nicht gelesen.".into());
+        };
+        let unprotected: Vec<_> = ou.ous.iter().filter(|o| o.protected == Some(false)).collect();
+        if unprotected.is_empty() {
+            return Outcome::Pass;
+        }
+        let affected = unprotected
+            .iter()
+            .take(MAX_LISTED_OUS)
+            .map(|o| AffectedObject::new(o.dn.split(',').next().unwrap_or(&o.dn), o.dn.clone(), "kein Löschschutz"))
+            .collect();
+        Outcome::Finding {
+            severity: Severity::Low,
+            summary: format!(
+                "{} von {} Organisationseinheiten sind nicht vor versehentlichem Löschen geschützt{}.",
+                unprotected.len(),
+                ou.ous.len(),
+                if unprotected.len() > MAX_LISTED_OUS { format!(" (Liste auf {MAX_LISTED_OUS} gekürzt)") } else { String::new() }
+            ),
+            affected,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
@@ -489,6 +589,36 @@ mod tests {
             Outcome::Finding { severity, .. } => severity,
             other => panic!("Befund erwartet: {other:?}"),
         }
+    }
+
+    #[test]
+    fn default_containers_and_ou_protection() {
+        use crate::model::{OrgUnit, OrgUnits};
+        let mut snap = base();
+        assert!(matches!(run(&DefaultContainers, &snap), Outcome::NotApplicable(_)));
+        assert!(matches!(run(&UnprotectedOus, &snap), Outcome::NotApplicable(_)));
+        let mut ou = OrgUnits {
+            default_computers_dn: Some(format!("OU=Rechner,{DOMAIN_DN}")),
+            default_users_dn: Some(format!("cn=users,{}", DOMAIN_DN.to_lowercase())),
+            ous: vec![
+                OrgUnit { dn: format!("OU=A,{DOMAIN_DN}"), protected: Some(true) },
+                OrgUnit { dn: format!("OU=B,{DOMAIN_DN}"), protected: Some(false) },
+                OrgUnit { dn: format!("OU=C,{DOMAIN_DN}"), protected: None },
+            ],
+        };
+        snap.org_units = Some(ou.clone());
+        // computers redirected, users still default
+        let Outcome::Finding { affected, .. } = run(&DefaultContainers, &snap) else { panic!("Befund erwartet") };
+        assert_eq!(affected.len(), 1);
+        assert!(affected[0].detail.contains("Benutzer"));
+        // unreadable SD (None) is not counted as unprotected
+        let Outcome::Finding { affected, .. } = run(&UnprotectedOus, &snap) else { panic!("Befund erwartet") };
+        assert_eq!(affected.len(), 1);
+        ou.default_users_dn = Some(format!("OU=Nutzer,{DOMAIN_DN}"));
+        ou.ous[1].protected = Some(true);
+        snap.org_units = Some(ou);
+        assert_eq!(run(&DefaultContainers, &snap), Outcome::Pass);
+        assert_eq!(run(&UnprotectedOus, &snap), Outcome::Pass);
     }
 
     fn weak() -> PasswordPolicy {

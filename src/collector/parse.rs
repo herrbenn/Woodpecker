@@ -70,7 +70,20 @@ pub const DOMAIN_ATTRS: &[&str] = &[
     "lockoutDuration",
     "lockOutObservationWindow",
     "pwdProperties",
+    "wellKnownObjects",
 ];
+
+pub const WK_COMPUTERS: &str = "AA312825768811D1ADED00C04FD8D5CD";
+pub const WK_USERS: &str = "A9D1CA15768811D1ADED00C04FD8D5CD";
+
+/// DN for `guid` from wellKnownObjects values ("B:32:<GUID>:<DN>").
+pub fn well_known_dn(values: &[String], guid: &str) -> Option<String> {
+    values.iter().find_map(|v| {
+        let mut p = v.splitn(4, ':');
+        let (kind, _len, g, dn) = (p.next()?, p.next()?, p.next()?, p.next()?);
+        (kind == "B" && g.eq_ignore_ascii_case(guid)).then(|| dn.to_owned())
+    })
+}
 
 pub const TRUST_ATTRS: &[&str] = &[
     "trustPartner",
@@ -584,5 +597,21 @@ mod tests {
         assert!(!account_attrs(false, false).contains(&ATTR_LEGACY_LAPS));
         let all = account_attrs(true, true);
         assert!(all.contains(&ATTR_LEGACY_LAPS) && all.contains(&ATTR_WINDOWS_LAPS));
+    }
+}
+
+#[cfg(test)]
+mod well_known_tests {
+    use super::*;
+
+    #[test]
+    fn well_known_dn_picks_guid() {
+        let v = vec![
+            "B:32:A9D1CA15768811D1ADED00C04FD8D5CD:CN=Users,DC=corp,DC=example".to_owned(),
+            "B:32:aa312825768811d1aded00c04fd8d5cd:OU=Rechner,DC=corp,DC=example".to_owned(),
+        ];
+        assert_eq!(well_known_dn(&v, WK_COMPUTERS).as_deref(), Some("OU=Rechner,DC=corp,DC=example"));
+        assert_eq!(well_known_dn(&v, WK_USERS).as_deref(), Some("CN=Users,DC=corp,DC=example"));
+        assert_eq!(well_known_dn(&[], WK_USERS), None);
     }
 }

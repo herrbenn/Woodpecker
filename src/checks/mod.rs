@@ -188,6 +188,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(privileged::PrivilegedPasswordHygiene),
         Box::new(privileged::OrphanedAdminCount),
         Box::new(privileged::KrbtgtPasswordAge),
+        Box::new(privileged::RecentPrivileged),
+        Box::new(privileged::DisabledPrivileged),
         Box::new(hardening::UnusualPrimaryGroup),
         Box::new(hardening::PrivilegedGmsaReaders),
         Box::new(hardening::BuiltinAdminUsed),
@@ -218,6 +220,11 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(hardening::AnonymousLdap),
         Box::new(hardening::LastBackup),
         Box::new(hardening::StaleDcPassword),
+        Box::new(hardening::AdminSdExMask),
+        Box::new(domain::DefaultContainers),
+        Box::new(domain::UnprotectedOus),
+        Box::new(hardening::AzureSsoPassword),
+        Box::new(hardening::NeverChangedPassword),
         Box::new(hardening::PasswordAttributes),
         Box::new(hardening::SmartcardStaleHash),
         Box::new(acl::DcSync),
@@ -236,6 +243,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),
+        Box::new(gpo::UnsafeSecurityOptions),
+        Box::new(gpo::RiskyUserRights),
     ]
 }
 

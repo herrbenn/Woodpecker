@@ -17,7 +17,8 @@ use crate::model::sid::well_known::{
     RID_ENTERPRISE_ADMINS, RID_GROUP_POLICY_CREATOR_OWNERS, RID_SCHEMA_ADMINS,
 };
 use crate::model::{
-    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot, pki::Pki,
+    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, OrgUnit, OrgUnits, SNAPSHOT_FORMAT_VERSION, Sid,
+    Snapshot, pki::Pki, sd::SecurityDescriptor,
 };
 
 /// Safety net against servers that never finish a range sequence.
@@ -156,6 +157,9 @@ pub fn collect<D: Directory + ?Sized>(
     progress("Gruppenrichtlinienobjekte und Verknüpfungen …");
     let group_policy = collect_gpos(dir, domain_dn, &mut warnings);
 
+    progress("Standardcontainer und Organisationseinheiten …");
+    let org_units = collect_org_units(dir, domain_dn, &dom, &mut warnings);
+
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -195,7 +199,43 @@ pub fn collect<D: Directory + ?Sized>(
         pki,
         sysvol: None,
         group_policy,
+        org_units,
         warnings,
+    })
+}
+
+/// Default containers from wellKnownObjects plus every OU with the result of
+/// the deletion-protection test. Unreadable OU search → warning and None.
+fn collect_org_units<D: Directory + ?Sized>(
+    dir: &mut D,
+    domain_dn: &str,
+    dom: &RawEntry,
+    warnings: &mut Vec<String>,
+) -> Option<OrgUnits> {
+    let wk = dom.strs("wellKnownObjects").unwrap_or_default();
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, "(objectClass=organizationalUnit)", &[ATTR_SD])
+        .with_sd_flags(sd_flags::OWNER_AND_DACL);
+    let entries = match dir.search(&req) {
+        Ok(v) => v,
+        Err(e) => {
+            warnings.push(format!("Organisationseinheiten nicht lesbar: {e}"));
+            return None;
+        }
+    };
+    let ous = entries
+        .iter()
+        .map(|e| OrgUnit {
+            dn: e.dn.clone(),
+            protected: e
+                .first_bytes(ATTR_SD)
+                .and_then(|b| SecurityDescriptor::parse(b).ok())
+                .map(|sd| sd.protects_from_deletion()),
+        })
+        .collect();
+    Some(OrgUnits {
+        default_computers_dn: parse::well_known_dn(&wk, parse::WK_COMPUTERS),
+        default_users_dn: parse::well_known_dn(&wk, parse::WK_USERS),
+        ous,
     })
 }
 

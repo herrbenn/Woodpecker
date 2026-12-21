@@ -364,6 +364,89 @@ impl Check for KrbtgtPasswordAge {
     }
 }
 
+// ---------------------------------------------------------------- PRIV-009
+
+pub struct RecentPrivileged;
+
+/// Accounts younger than this that already hold privileges are worth a look.
+const RECENT_PRIVILEGED_DAYS: i64 = 30;
+
+static PRIV_009: CheckMeta = CheckMeta {
+    id: "PRIV-009",
+    title: "Kürzlich angelegte privilegierte Konten",
+    category: Category::PrivilegedAccounts,
+    rationale: "Angreifer legen nach der Übernahme gern ein neues Konto an und nehmen es in eine \
+                privilegierte Gruppe auf. Ein privilegiertes Konto, das erst wenige Tage alt \
+                ist, sollte sich einem dokumentierten Vorgang zuordnen lassen.",
+    recommendation: "Jedes gemeldete Konto mit dem zugehörigen Änderungsauftrag abgleichen. \
+                     Ohne Nachweis als Sicherheitsvorfall behandeln: Konto sperren, Anlage und \
+                     Gruppenänderung in den DC-Ereignisprotokollen (4720, 4728, 4732) verfolgen.",
+    references: &[REF_PRIV_GROUPS],
+};
+
+impl Check for RecentPrivileged {
+    fn meta(&self) -> &'static CheckMeta {
+        &PRIV_009
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let affected: Vec<_> = ctx
+            .privileged_accounts()
+            .filter(|(_, a)| a.is_enabled())
+            .filter_map(|(i, a)| {
+                let d = ctx.age_days(a.when_created?);
+                (d <= RECENT_PRIVILEGED_DAYS)
+                    .then(|| AffectedObject::account(a, format!("angelegt vor {d} Tagen; Gruppen: {}", ctx.privileged_groups_of(i).join(", "))))
+            })
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Low,
+            summary: format!("{} privilegierte Konten wurden in den letzten {RECENT_PRIVILEGED_DAYS} Tagen angelegt.", affected.len()),
+            affected,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- PRIV-010
+
+pub struct DisabledPrivileged;
+
+static PRIV_010: CheckMeta = CheckMeta {
+    id: "PRIV-010",
+    title: "Deaktivierte Konten in privilegierten Gruppen",
+    category: Category::PrivilegedAccounts,
+    rationale: "Deaktivierte Konten in privilegierten Gruppen sind meist Altlasten. Wer die \
+                Berechtigung zum Aktivieren eines Kontos hat, erhält damit sofort Tier-0-Rechte.",
+    recommendation: "Konten aus den privilegierten Gruppen entfernen. Werden sie nicht mehr \
+                     gebraucht, löschen.",
+    references: &[REF_PRIV_GROUPS],
+};
+
+impl Check for DisabledPrivileged {
+    fn meta(&self) -> &'static CheckMeta {
+        &PRIV_010
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let affected: Vec<_> = ctx
+            .privileged_accounts()
+            .filter(|(_, a)| !a.is_enabled())
+            .map(|(i, a)| AffectedObject::account(a, format!("deaktiviert; Gruppen: {}", ctx.privileged_groups_of(i).join(", "))))
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Low,
+            summary: format!("{} deaktivierte Konten sind Mitglied privilegierter Gruppen.", affected.len()),
+            affected,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
@@ -383,6 +466,24 @@ mod tests {
             } => (severity, affected),
             other => panic!("Befund erwartet, war {other:?}"),
         }
+    }
+
+    #[test]
+    fn priv009_priv010_recent_and_disabled() {
+        let mut snap = base();
+        assert_eq!(run(&RecentPrivileged, &snap), Outcome::Pass);
+        assert_eq!(run(&DisabledPrivileged, &snap), Outcome::Pass);
+        let mut fresh = user("fresh_admin", 6000);
+        fresh.when_created = Some(days_ago(3));
+        let mut old = user("old_admin", 6001);
+        old.uac |= crate::model::flags::uac::ACCOUNTDISABLE;
+        snap.accounts.push(fresh.clone());
+        snap.accounts.push(old.clone());
+        set_group_members(&mut snap, wk::RID_DOMAIN_ADMINS, &[&fresh.dn, &old.dn]);
+        let (sev, aff) = finding(run(&RecentPrivileged, &snap));
+        assert_eq!((sev, aff.len(), aff[0].name.as_str()), (Severity::Low, 1, "fresh_admin"));
+        let (_, aff) = finding(run(&DisabledPrivileged, &snap));
+        assert_eq!((aff.len(), aff[0].name.as_str()), (1, "old_admin"));
     }
 
     #[test]

@@ -26,6 +26,8 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-006 | Ungewöhnliche primäre Gruppe (versteckte Mitgliedschaft, getarnte DCs) |
 | PRIV-007 | Kennwort privilegierter gMSA für nicht privilegierte Principals abrufbar |
 | PRIV-008 | Eingebautes Administratorkonto wird regelmäßig verwendet |
+| PRIV-009 | Kürzlich angelegte (< 30 Tage) privilegierte Konten |
+| PRIV-010 | Deaktivierte Konten in privilegierten Gruppen |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -44,6 +46,8 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-009 | Kennwort-Hinweise im Beschreibungsfeld |
 | HYG-010 | Kennwort-Attribute gesetzt (userPassword, unixUserPassword, msSFU30Password) |
 | HYG-011 | Smartcard-pflichtige Konten mit altem Kennwort-Hash |
+| HYG-013 | Aktivierte Benutzer mit nie geändertem Initialkennwort (pwdLastSet = 0, älter als 30 Tage) |
+| HYG-012 | Entra-SSO-Konto AZUREADSSOACC$ mit Kennwort älter als 30 Tage |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -55,6 +59,9 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | DOM-010 | Letzte AD-Sicherung (dSASignature) |
 | DOM-011 | Domain Controller mit veraltetem Computerkennwort |
+| DOM-013 | Neue Computer/Benutzer landen in den Standardcontainern (redircmp/redirusr nicht ausgeführt) |
+| DOM-014 | Organisationseinheiten ohne Schutz vor versehentlichem Löschen |
+| DOM-012 | Operator-Gruppen vom AdminSDHolder-Schutz ausgenommen (dSHeuristics, 16. Zeichen) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
@@ -71,6 +78,8 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-001 | Kennwörter in Gruppenrichtlinien-Einstellungen (GPP cpassword, MS14-025) |
 | GPO-002 | Änderungsrechte auf GPOs, die für Domäne oder Domain Controller gelten |
 | GPO-003 | Mögliche Klartext-Kennwörter in Skripten auf SYSVOL/NETLOGON |
+| GPO-005 | Gefährliche Benutzerrechte (Debug, Backup, Treiber laden, Delegierung, lokale/RDP-Anmeldung) in GPOs von Domäne/DCs für unerwartete Principals |
+| GPO-004 | Unsichere Sicherheitsoptionen in GPOs von Domäne/DCs (NTLMv1/LM-Hash, SMB-/LDAP-Signing, anonyme Auflistung, Zerologon) |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.

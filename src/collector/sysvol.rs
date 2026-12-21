@@ -10,7 +10,38 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::model::{GppPassword, ScriptHint, Sysvol};
+use crate::model::{GppPassword, PrivilegeRight, ScriptHint, SecuritySetting, Sysvol};
+
+/// User rights that give (near) full control when granted to the wrong principals.
+const PRIVILEGE_RIGHTS: &[&str] = &[
+    "SeDebugPrivilege",
+    "SeTcbPrivilege",
+    "SeBackupPrivilege",
+    "SeRestorePrivilege",
+    "SeTakeOwnershipPrivilege",
+    "SeLoadDriverPrivilege",
+    "SeEnableDelegationPrivilege",
+    "SeSyncAgentPrivilege",
+    "SeInteractiveLogonRight",
+    "SeRemoteInteractiveLogonRight",
+];
+
+/// Security template of a GPO; carries the "Security Options" registry values.
+const SECURITY_TEMPLATE: &str = "gpttmpl.inf";
+
+/// Registry values (lower case, as in GptTmpl.inf) that GPO-004 evaluates,
+/// with the short name stored in the snapshot. Everything else is ignored.
+const SECURITY_VALUES: &[(&str, &str)] = &[
+    ("machine\\system\\currentcontrolset\\control\\lsa\\lmcompatibilitylevel", "LmCompatibilityLevel"),
+    ("machine\\system\\currentcontrolset\\control\\lsa\\nolmhash", "NoLMHash"),
+    ("machine\\system\\currentcontrolset\\control\\lsa\\restrictanonymous", "RestrictAnonymous"),
+    ("machine\\system\\currentcontrolset\\control\\lsa\\restrictanonymoussam", "RestrictAnonymousSAM"),
+    ("machine\\system\\currentcontrolset\\control\\lsa\\everyoneincludesanonymous", "EveryoneIncludesAnonymous"),
+    ("machine\\system\\currentcontrolset\\services\\lanmanserver\\parameters\\requiresecuritysignature", "SmbServerSigning"),
+    ("machine\\system\\currentcontrolset\\services\\ntds\\parameters\\ldapserverintegrity", "LdapServerIntegrity"),
+    ("machine\\system\\currentcontrolset\\services\\netlogon\\parameters\\fullsecurechannelprotection", "FullSecureChannelProtection"),
+    ("machine\\system\\currentcontrolset\\services\\netlogon\\parameters\\requiresignorseal", "RequireSignOrSeal"),
+];
 
 /// GPP files that can carry a cpassword attribute.
 const GPP_FILES: &[&str] = &[
@@ -36,6 +67,8 @@ pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
         let text = String::from_utf8_lossy(bytes);
         if GPP_FILES.contains(&name) {
             gpp_file(out, &policies, path, &text);
+        } else if name == SECURITY_TEMPLATE {
+            security_file(out, &policies, path, bytes);
         } else {
             script_file(out, domain_root, path, &text);
         }
@@ -78,7 +111,7 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             }
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let is_script = name.rsplit_once('.').is_some_and(|(_, ext)| SCRIPT_EXTENSIONS.contains(&ext));
-            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || is_script) {
+            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || name == SECURITY_TEMPLATE || is_script) {
                 continue;
             }
             let content = match entry.metadata() {
@@ -122,6 +155,48 @@ fn gpp_file(out: &mut Sysvol, policies: &Path, path: &Path, text: &str) {
         entries: u32::try_from(entries).unwrap_or(u32::MAX),
         accounts,
     });
+}
+
+/// GptTmpl.inf is UTF-16LE with BOM when written by the GPO editor, UTF-8/ANSI otherwise.
+fn decode_text(bytes: &[u8]) -> String {
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => {
+            let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => String::from_utf8_lossy(bytes).trim_start_matches('\u{feff}').to_owned(),
+    }
+}
+
+/// Keeps only whitelisted [Registry Values] entries with a numeric value.
+fn security_file(out: &mut Sysvol, policies: &Path, path: &Path, bytes: &[u8]) {
+    let gpo = rel(policies, path).split('\\').next().unwrap_or_default().to_owned();
+    let mut section = String::new();
+    for line in decode_text(bytes).lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.to_ascii_lowercase();
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        match section.as_str() {
+            // MACHINE\…\Name=<REG type>,<data>
+            "[registry values]" => {
+                let Some((_, name)) = SECURITY_VALUES.iter().find(|(k, _)| *k == key) else { continue };
+                let Some(value) = val.split_once(',').and_then(|(_, d)| d.trim().parse::<u32>().ok()) else { continue };
+                out.security_settings.push(SecuritySetting { gpo: gpo.clone(), name: (*name).to_owned(), value });
+            }
+            // SeDebugPrivilege = *S-1-5-32-544,*S-1-5-21-…-1104
+            "[privilege rights]" => {
+                let Some(right) = PRIVILEGE_RIGHTS.iter().find(|r| r.eq_ignore_ascii_case(&key)) else { continue };
+                let principals: Vec<String> =
+                    val.split(',').map(|p| p.trim().trim_start_matches('*').to_owned()).filter(|p| !p.is_empty()).collect();
+                out.privilege_rights.push(PrivilegeRight { gpo: gpo.clone(), right: (*right).to_owned(), principals });
+            }
+            _ => {}
+        }
+    }
 }
 
 fn script_file(out: &mut Sysvol, domain_root: &Path, path: &Path, text: &str) {
@@ -217,6 +292,29 @@ mod tests {
         assert_eq!(s.script_hints[0].file, "scripts\\logon.bat");
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("j1Uyj3") && !json.contains("Geheim123"));
+    }
+
+    #[test]
+    fn security_options_from_utf16_template() {
+        let root = tmp("gpttmpl");
+        let dir = root.join("Policies/{AAAA}/Machine/Microsoft/Windows NT/SecEdit");
+        fs::create_dir_all(&dir).unwrap();
+        let ini = "[Unicode]\r\nUnicode=yes\r\n[System Access]\r\nMinimumPasswordLength=3\r\n[Registry Values]\r\n\
+                   MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\LmCompatibilityLevel=4,1\r\n\
+                   MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\NoLMHash=4,0\r\n\
+                   MACHINE\\Software\\Other\\Value=4,0\r\n\
+                   [Privilege Rights]\r\n\
+                   SeDebugPrivilege = *S-1-5-32-544,*S-1-5-21-1-2-3-1104\r\n\
+                   SeShutdownPrivilege = *S-1-5-32-544\r\n";
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(ini.encode_utf16().flat_map(u16::to_le_bytes));
+        fs::write(dir.join("GptTmpl.inf"), bytes).unwrap();
+        let s = scan(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        let got: Vec<_> = s.security_settings.iter().map(|x| (x.gpo.as_str(), x.name.as_str(), x.value)).collect();
+        assert_eq!(got, vec![("{AAAA}", "LmCompatibilityLevel", 1), ("{AAAA}", "NoLMHash", 0)]);
+        assert_eq!(s.privilege_rights.len(), 1);
+        assert_eq!(s.privilege_rights[0].principals, vec!["S-1-5-32-544", "S-1-5-21-1-2-3-1104"]);
     }
 
     #[test]

@@ -196,6 +196,18 @@ impl SecurityDescriptor {
         self.control & SE_DACL_PRESENT != 0 && self.dacl.is_none()
     }
 
+    /// "Protect object from accidental deletion": a deny ACE for Everyone that
+    /// covers Delete or Delete Subtree on the object itself.
+    pub fn protects_from_deletion(&self) -> bool {
+        let everyone = super::sid::well_known::everyone();
+        self.dacl.iter().flatten().any(|a| {
+            matches!(a.ace_type, ace_type::ACCESS_DENIED | ace_type::ACCESS_DENIED_OBJECT)
+                && a.flags & ace_flags::INHERIT_ONLY == 0
+                && a.mask & (rights::DELETE | rights::DELETE_TREE) != 0
+                && a.sid.as_ref() == Some(&everyone)
+        })
+    }
+
     /// Effective allow ACEs of the DACL (empty if there is none; see `has_null_dacl`).
     pub fn allow_aces(&self) -> impl Iterator<Item = &Ace> {
         self.dacl
@@ -421,5 +433,18 @@ mod tests {
         let ace = &sd.dacl.unwrap()[0];
         assert_eq!(ace.sid, None);
         assert!(!ace.is_effective_allow());
+    }
+
+    #[test]
+    fn deletion_protection_needs_everyone_deny() {
+        let owner = Sid::new(5, &[21, 1, 2, 3, 512]);
+        let deny = |sid: &Sid, mask| Ace { ace_type: ace_type::ACCESS_DENIED, ..build::allow(sid, mask) };
+        let parse = |aces: &[Ace]| SecurityDescriptor::parse(&build::sd(&owner, aces)).unwrap();
+        let everyone = super::super::sid::well_known::everyone();
+        assert!(parse(&[deny(&everyone, rights::DELETE | rights::DELETE_TREE)]).protects_from_deletion());
+        assert!(!parse(&[build::allow(&everyone, rights::DELETE)]).protects_from_deletion());
+        assert!(!parse(&[deny(&owner, rights::DELETE)]).protects_from_deletion());
+        assert!(!parse(&[deny(&everyone, rights::READ_PROP)]).protects_from_deletion());
+        assert!(!parse(&[]).protects_from_deletion());
     }
 }

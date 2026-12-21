@@ -53,6 +53,9 @@ pub struct Snapshot {
     /// GPOs from CN=Policies,CN=System; None = not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_policy: Option<GroupPolicy>,
+    /// Default containers and OUs; None = not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_units: Option<OrgUnits>,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -108,6 +111,24 @@ pub struct DomainInfo {
     pub backup_meta: Option<ReplMeta>,
 }
 
+/// Where new computers/users land (wellKnownObjects of the domain head) and
+/// all organizational units with their deletion protection.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct OrgUnits {
+    /// None = entry not readable.
+    pub default_computers_dn: Option<String>,
+    pub default_users_dn: Option<String>,
+    pub ous: Vec<OrgUnit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgUnit {
+    pub dn: String,
+    /// Deny-delete ACE for Everyone present ("protect from accidental
+    /// deletion"). None = security descriptor not readable.
+    pub protected: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct GroupPolicy {
     pub gpos: Vec<Gpo>,
@@ -141,6 +162,33 @@ pub struct Sysvol {
     /// Scripts with patterns that typically carry a plaintext password.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub script_hints: Vec<ScriptHint>,
+    /// Whitelisted security options from GptTmpl.inf ([Registry Values]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_settings: Vec<SecuritySetting>,
+    /// Whitelisted user rights assignments from GptTmpl.inf ([Privilege Rights]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub privilege_rights: Vec<PrivilegeRight>,
+}
+
+/// A user right (e.g. SeDebugPrivilege) and who a GPO grants it to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivilegeRight {
+    /// GPO folder name, e.g. {31B2F340-016D-11D2-945F-00C04FB984F9}
+    pub gpo: String,
+    pub right: String,
+    /// SID strings ("S-1-5-32-544") or account names, without the leading "*".
+    pub principals: Vec<String>,
+}
+
+/// One security option set by a GPO (GptTmpl.inf), e.g. LmCompatibilityLevel=3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecuritySetting {
+    /// GPO folder name, e.g. {31B2F340-016D-11D2-945F-00C04FB984F9}
+    pub gpo: String,
+    /// Short name from the collector's whitelist, e.g. LmCompatibilityLevel.
+    pub name: String,
+    /// REG_DWORD data.
+    pub value: u32,
 }
 
 /// A script in SYSVOL that looks like it contains a password. Only the kind
@@ -424,6 +472,7 @@ mod tests {
             pki: None,
             sysvol: None,
             group_policy: None,
+            org_units: None,
             warnings: vec!["Testwarnung".into()],
         }
     }

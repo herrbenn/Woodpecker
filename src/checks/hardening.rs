@@ -631,6 +631,156 @@ impl Check for StaleDcPassword {
     }
 }
 
+// ---------------------------------------------------------------- DOM-012
+
+pub struct AdminSdExMask;
+
+static DOM_012: CheckMeta = CheckMeta {
+    id: "DOM-012",
+    title: "Operator-Gruppen vom AdminSDHolder-Schutz ausgenommen (dSHeuristics)",
+    category: Category::DomainConfiguration,
+    rationale: "Das 16. Zeichen von dSHeuristics (dwAdminSDExMask) nimmt Account, Server, Print \
+                oder Backup Operators von SDProp aus. Deren Mitglieder verlieren den \
+                AdminSDHolder-Schutz; Rechte, die jemand auf ihnen vergibt, werden nicht mehr \
+                zurückgesetzt. Angreifer nutzen das als unauffällige Hintertür.",
+    recommendation: "16. Zeichen von dSHeuristics auf „0“ setzen (bzw. Attribut leeren) und \
+                     adminCount/ACLs der betroffenen Konten und Gruppen prüfen und bereinigen.",
+    references: &[REF_DS_HEURISTICS],
+};
+
+impl Check for AdminSdExMask {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_012
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(h) = &ctx.snap.forest.ds_heuristics else {
+            return Outcome::Pass;
+        };
+        let Some(mask) = h.chars().nth(15).and_then(|c| c.to_digit(16)).filter(|&m| m & 0xF != 0) else {
+            return Outcome::Pass;
+        };
+        let groups: Vec<&str> = [(1, "Account Operators"), (2, "Server Operators"), (4, "Print Operators"), (8, "Backup Operators")]
+            .into_iter()
+            .filter(|(bit, _)| mask & bit != 0)
+            .map(|(_, n)| n)
+            .collect();
+        Outcome::Finding {
+            severity: Severity::Medium,
+            summary: format!("Vom AdminSDHolder-Schutz ausgenommen: {}.", groups.join(", ")),
+            affected: vec![AffectedObject::new(
+                "dSHeuristics",
+                format!("CN=Directory Service,CN=Windows NT,CN=Services,{}", ctx.snap.forest.configuration_dn),
+                format!("dSHeuristics = {h}"),
+            )],
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HYG-012
+
+pub struct AzureSsoPassword;
+
+/// Microsoft recommends rolling the Kerberos decryption key every 30 days.
+const AZURE_SSO_MAX_AGE_DAYS: i64 = 30;
+
+static HYG_012: CheckMeta = CheckMeta {
+    id: "HYG-012",
+    title: "Entra-SSO-Konto AZUREADSSOACC$ mit altem Kennwort",
+    category: Category::AccountHygiene,
+    rationale: "Das Computerkonto AZUREADSSOACC$ (nahtloses Single Sign-On für Entra ID) wird \
+                nicht automatisch erneuert. Sein Schlüssel erlaubt das Fälschen von \
+                Kerberos-Tickets für jeden synchronisierten Benutzer gegenüber Entra ID \
+                („Silver Ticket“); je älter, desto länger nutzbar nach einem Diebstahl.",
+    recommendation: "Schlüssel mit Update-AzureADSSOForest (bzw. Microsoft Entra Connect) \
+                     mindestens alle 30 Tage erneuern; Vorgang planen oder automatisieren. \
+                     Wird das SSO nicht gebraucht, Funktion und Konto entfernen.",
+    references: &["https://learn.microsoft.com/de-de/entra/identity/hybrid/connect/how-to-connect-sso-faq"],
+};
+
+impl Check for AzureSsoPassword {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_012
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some((_, a)) = ctx.accounts().find(|(_, a)| a.sam.eq_ignore_ascii_case("AZUREADSSOACC$")) else {
+            return Outcome::Pass;
+        };
+        let age = a.pwd_last_set.map(|t| ctx.age_days(t));
+        if age.is_some_and(|d| d <= AZURE_SSO_MAX_AGE_DAYS) {
+            return Outcome::Pass;
+        }
+        let (severity, detail) = match (a.pwd_last_set, age) {
+            (Some(t), Some(d)) => (
+                if d > 180 { Severity::Medium } else { Severity::Low },
+                format!("Kennwort zuletzt am {} geändert (vor {d} Tagen)", format_date(t)),
+            ),
+            _ => (Severity::Medium, "Kennwort nie gesetzt".to_owned()),
+        };
+        Outcome::Finding {
+            severity,
+            summary: format!("Das Kennwort von AZUREADSSOACC$ ist älter als {AZURE_SSO_MAX_AGE_DAYS} Tage."),
+            affected: vec![AffectedObject::account(a, detail)],
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HYG-013
+
+pub struct NeverChangedPassword;
+
+/// Grace period for a new user to log on and replace the initial password.
+const INITIAL_PASSWORD_GRACE_DAYS: i64 = 30;
+
+static HYG_013: CheckMeta = CheckMeta {
+    id: "HYG-013",
+    title: "Aktivierte Benutzer mit nie geändertem Initialkennwort",
+    category: Category::AccountHygiene,
+    rationale: "Steht pwdLastSet auf 0 („Kennwort bei nächster Anmeldung ändern“), hat sich der \
+                Benutzer seit der Anlage nie angemeldet. Das Initialkennwort ist dem Anleger und \
+                oft einem größeren Kreis bekannt oder folgt einem erratbaren Muster.",
+    recommendation: "Konten ohne Bedarf deaktivieren oder löschen; für gebrauchte Konten ein \
+                     neues Zufallskennwort vergeben und die Anmeldung erzwingen.",
+    references: &[],
+};
+
+impl Check for NeverChangedPassword {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_013
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let mut severity = Severity::Low;
+        let mut affected = Vec::new();
+        for (i, a) in ctx.accounts() {
+            if a.kind != AccountKind::User || !a.is_enabled() || a.pwd_last_set.is_some() {
+                continue;
+            }
+            let Some(created) = a.when_created.map(|c| ctx.age_days(c)).filter(|&d| d > INITIAL_PASSWORD_GRACE_DAYS) else {
+                continue;
+            };
+            let mut detail = format!("Kennwort nie geändert, angelegt vor {created} Tagen");
+            if ctx.is_privileged(i) {
+                severity = Severity::Medium;
+                detail.push_str("; PRIVILEGIERT");
+            }
+            affected.push(AffectedObject::account(a, detail));
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity,
+            summary: format!(
+                "{} aktivierte Benutzer haben ihr Initialkennwort seit über {INITIAL_PASSWORD_GRACE_DAYS} Tagen nicht ersetzt.",
+                affected.len()
+            ),
+            affected,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
@@ -649,6 +799,52 @@ mod tests {
             Outcome::Finding { severity, .. } => severity,
             other => panic!("Befund erwartet: {other:?}"),
         }
+    }
+
+    #[test]
+    fn admin_sd_ex_mask() {
+        let mut snap = base();
+        assert_eq!(run(&AdminSdExMask, &snap), Outcome::Pass);
+        snap.forest.ds_heuristics = Some("0000000".into());
+        assert_eq!(run(&AdminSdExMask, &snap), Outcome::Pass);
+        // 16th character = 9 -> Account Operators + Backup Operators
+        snap.forest.ds_heuristics = Some("000000000000000900".into());
+        let Outcome::Finding { severity, summary, .. } = run(&AdminSdExMask, &snap) else { panic!("Befund erwartet") };
+        assert_eq!(severity, Severity::Medium);
+        assert!(summary.contains("Account Operators") && summary.contains("Backup Operators"));
+        assert!(!summary.contains("Print"));
+    }
+
+    #[test]
+    fn azure_sso_password_age() {
+        let mut snap = base();
+        assert_eq!(run(&AzureSsoPassword, &snap), Outcome::Pass);
+        let mut c = computer("AZUREADSSOACC", 4000);
+        c.pwd_last_set = Some(days_ago(10));
+        snap.accounts.push(c);
+        assert_eq!(run(&AzureSsoPassword, &snap), Outcome::Pass);
+        let i = idx(&snap, "AZUREADSSOACC$");
+        snap.accounts[i].pwd_last_set = Some(days_ago(60));
+        assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::Low);
+        snap.accounts[i].pwd_last_set = Some(days_ago(400));
+        assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::Medium);
+    }
+
+    #[test]
+    fn never_changed_password() {
+        let mut snap = base();
+        assert_eq!(run(&NeverChangedPassword, &snap), Outcome::Pass);
+        let mut u = user("newbie", 4100);
+        u.pwd_last_set = None;
+        u.when_created = Some(days_ago(5));
+        snap.accounts.push(u);
+        assert_eq!(run(&NeverChangedPassword, &snap), Outcome::Pass); // still in grace period
+        let i = idx(&snap, "newbie");
+        snap.accounts[i].when_created = Some(days_ago(200));
+        assert_eq!(sev(run(&NeverChangedPassword, &snap)), Severity::Low);
+        let dn = snap.accounts[i].dn.clone();
+        set_group_members(&mut snap, wk::RID_DOMAIN_ADMINS, &[&dn]);
+        assert_eq!(sev(run(&NeverChangedPassword, &snap)), Severity::Medium);
     }
 
     #[test]
