@@ -55,6 +55,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | DOM-010 | Letzte AD-Sicherung (dSASignature) |
 | DOM-011 | Domain Controller mit veraltetem Computerkennwort |
+| DOM-019 | Weitere gefährliche dSHeuristics-Einstellungen (NSPI, UPN/SPN-Prüfung, CVE-2021-42291, List-Object) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

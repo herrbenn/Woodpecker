@@ -20,6 +20,7 @@ const REF_BUILTIN_ADMIN: &str = "https://learn.microsoft.com/de-de/windows-serve
 const REF_SMARTCARD: &str = "https://learn.microsoft.com/de-de/windows-server/security/credentials-protection-and-management/whats-new-in-credential-protection#rolling-public-key-only-users-ntlm-secrets";
 const REF_GMSA: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview";
 const REF_BACKUP: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/manage/ad-forest-recovery-backing-up-a-full-server";
+const REF_CVE_42291: &str = "https://support.microsoft.com/de-de/topic/kb5008383-active-directory-permissions-updates-cve-2021-42291-536d5555-ffba-4248-a60e-d6cbc849cde1";
 const REF_DS_HEURISTICS: &str = "https://learn.microsoft.com/de-de/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled";
 
 // ---------------------------------------------------------------- HYG-008
@@ -310,6 +311,76 @@ impl Check for AnonymousLdap {
                 format!("CN=Directory Service,CN=Windows NT,CN=Services,{}", ctx.snap.forest.configuration_dn),
                 format!("dSHeuristics = {h}"),
             )],
+        }
+    }
+}
+
+// ---------------------------------------------------------------- DOM-019
+
+pub struct DsHeuristicsMisc;
+
+static DOM_019: CheckMeta = CheckMeta {
+    id: "DOM-019",
+    title: "Weitere gefährliche dSHeuristics-Einstellungen",
+    category: Category::DomainConfiguration,
+    rationale: "Neben dem anonymen LDAP (DOM-009) steuert dSHeuristics weitere \
+                sicherheitsrelevante Verhalten gesamtstrukturweit: anonyme NSPI-Aufrufe \
+                (fAllowAnonNSPI, 8. Zeichen), abgeschaltete UPN-/SPN-Eindeutigkeitsprüfung \
+                (21. Zeichen, hebelt die Abhilfe für CVE-2021-42282 aus), fDoListObject \
+                (3. Zeichen, List-Object-Modus) sowie die Härtung gegen CVE-2021-42291 \
+                (28. Zeichen AttributeAuthorizationOnLDAPAdd, 29. Zeichen \
+                BlockOwnerImplicitRights; „2“ schaltet Auditierung und Schutz ab, „0“ \
+                protokolliert nur).",
+    recommendation: "Die genannten Zeichen von dSHeuristics auf den sicheren Wert setzen \
+                     (8. und 21. Zeichen „0“, 3. Zeichen „0“ sofern List-Object nicht bewusst \
+                     genutzt wird, 28./29. Zeichen „1“ nach Prüfung der Auditereignisse) \
+                     und Abweichungen begründet dokumentieren.",
+    references: &[REF_DS_HEURISTICS, REF_CVE_42291],
+};
+
+impl Check for DsHeuristicsMisc {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_019
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(h) = &ctx.snap.forest.ds_heuristics else {
+            return Outcome::Pass;
+        };
+        let c: Vec<char> = h.chars().collect();
+        // Positions are 1-based as in MS-ADTS; an omitted (truncated) character is the default.
+        let at = |pos: usize| c.get(pos - 1).copied();
+        let mut rows: Vec<(Severity, &str)> = Vec::new();
+        if at(8).is_some_and(|x| x != '0') {
+            rows.push((Severity::High, "fAllowAnonNSPI (8. Zeichen): anonyme NSPI-Aufrufe erlaubt"));
+        }
+        if at(21).is_some_and(|x| x != '0') {
+            rows.push((Severity::Medium, "DoNotVerifyUPNAndOrSPNUniqueness (21. Zeichen): UPN-/SPN-Eindeutigkeitsprüfung abgeschaltet"));
+        }
+        // shortcut: only an explicit "2" (protection off) or "0" (audit only) is judged;
+        // an unset character is not reported because the DC patch level is unknown.
+        // Upgrade when DC build numbers are collected.
+        match at(28) {
+            Some('2') => rows.push((Severity::Medium, "AttributeAuthorizationOnLDAPAdd (28. Zeichen) = 2: CVE-2021-42291-Schutz und Auditierung abgeschaltet")),
+            Some('0') => rows.push((Severity::Low, "AttributeAuthorizationOnLDAPAdd (28. Zeichen) = 0: CVE-2021-42291 nur im Audit-Modus")),
+            _ => {}
+        }
+        match at(29) {
+            Some('2') => rows.push((Severity::Medium, "BlockOwnerImplicitRights (29. Zeichen) = 2: CVE-2021-42291-Schutz und Auditierung abgeschaltet")),
+            Some('0') => rows.push((Severity::Low, "BlockOwnerImplicitRights (29. Zeichen) = 0: CVE-2021-42291 nur im Audit-Modus")),
+            _ => {}
+        }
+        if at(3) == Some('1') {
+            rows.push((Severity::Low, "fDoListObject (3. Zeichen): List-Object-Modus aktiv"));
+        }
+        let Some(severity) = rows.iter().map(|r| r.0).min() else {
+            return Outcome::Pass;
+        };
+        let dn = format!("CN=Directory Service,CN=Windows NT,CN=Services,{}", ctx.snap.forest.configuration_dn);
+        Outcome::Finding {
+            severity,
+            summary: format!("{} gefährliche oder abgeschwächte dSHeuristics-Einstellung(en).", rows.len()),
+            affected: rows.iter().map(|(_, d)| AffectedObject::new("dSHeuristics", dn.clone(), *d)).collect(),
         }
     }
 }
@@ -731,6 +802,31 @@ mod tests {
         assert_eq!(run(&AnonymousLdap, &snap), Outcome::Pass);
         snap.forest.ds_heuristics = Some("0000002".into());
         assert_eq!(sev(run(&AnonymousLdap, &snap)), Severity::High);
+    }
+
+    #[test]
+    fn ds_heuristics_misc() {
+        let mut snap = base();
+        assert_eq!(run(&DsHeuristicsMisc, &snap), Outcome::Pass);
+        snap.forest.ds_heuristics = Some("0000000".into());
+        assert_eq!(run(&DsHeuristicsMisc, &snap), Outcome::Pass);
+        snap.forest.ds_heuristics = Some("001".into());
+        assert_eq!(sev(run(&DsHeuristicsMisc, &snap)), Severity::Low);
+        snap.forest.ds_heuristics = Some("00000001".into());
+        assert_eq!(sev(run(&DsHeuristicsMisc, &snap)), Severity::High);
+        snap.forest.ds_heuristics = Some(format!("{}1", "0".repeat(20)));
+        assert_eq!(sev(run(&DsHeuristicsMisc, &snap)), Severity::Medium);
+        snap.forest.ds_heuristics = Some(format!("{}20", "0".repeat(27)));
+        match run(&DsHeuristicsMisc, &snap) {
+            Outcome::Finding { severity, affected, .. } => {
+                assert_eq!(severity, Severity::Medium);
+                assert_eq!(affected.len(), 2);
+            }
+            o => panic!("{o:?}"),
+        }
+        // enforcement (1) passes
+        snap.forest.ds_heuristics = Some(format!("{}11", "0".repeat(27)));
+        assert_eq!(run(&DsHeuristicsMisc, &snap), Outcome::Pass);
     }
 
     #[test]
