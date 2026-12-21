@@ -166,7 +166,7 @@ fn display_menus<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<
     let mut out = Vec::new();
     for e in search_or_empty(dir, &req)? {
         for v in e.strs("adminContextMenu")? {
-            if v.contains("\\\\") {
+            if v.contains("\\\\") || v.contains("//") {
                 out.push(DisplayMenu { dn: e.dn.clone(), value: v });
             }
         }

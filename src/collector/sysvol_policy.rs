@@ -139,7 +139,7 @@ fn folder_options(g: &mut GpoSettings, text: &str) {
 /// GPP Groups.xml: `<Group …><Properties groupSid="…" groupName="…"/><Members><Member name=".." action="ADD" sid=".."/>`.
 /// Machine side only.
 pub fn groups_xml(out: &mut Sysvol, rel: &str, text: &str) {
-    if !rel.contains("\\Machine\\") {
+    if !rel.split('\\').nth(1).is_some_and(|p| p.eq_ignore_ascii_case("machine")) {
         return;
     }
     let mut adds = Vec::new();
@@ -232,5 +232,15 @@ mod tests {
         assert_eq!(out.gpo_settings[0].group_adds[0].members, vec!["S-1-5-21-1-2-3-513"]);
         groups_xml(&mut out, "{H}\\User\\Preferences\\Groups\\Groups.xml", xml);
         assert_eq!(out.gpo_settings.len(), 1);
+    }
+
+    #[test]
+    fn groups_xml_folder_case_is_ignored() {
+        let xml = r#"<Group name="x"><Properties groupSid="S-1-5-32-544"><Members><Member name="Everyone" action="ADD" sid="S-1-1-0"/></Members></Properties></Group>"#;
+        let mut lower = Sysvol::default();
+        groups_xml(&mut lower, r"{A}\MACHINE\Preferences\Groups\Groups.xml", xml);
+        let mut user = Sysvol::default();
+        groups_xml(&mut user, r"{A}\User\Preferences\Groups\Groups.xml", xml);
+        assert_eq!((lower.gpo_settings.len(), user.gpo_settings.len()), (1, 0));
     }
 }

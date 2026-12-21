@@ -261,10 +261,13 @@ static PRIV_013: CheckMeta = CheckMeta {
     references: &[REF_ADMIN_MENU],
 };
 
-/// "<order>,<text>,<command>": UNC command not below \\<domain|forest|netbios>\sysvol.
+/// "<order>,<text>,<command>": any UNC or URL path not below \\<domain|forest|netbios>\sysvol\.
 fn outside_sysvol(value: &str, trusted: &[String]) -> bool {
-    let cmd = value.splitn(3, ',').nth(2).unwrap_or(value).to_ascii_lowercase();
-    cmd.contains("\\\\") && !trusted.iter().any(|h| cmd.contains(&format!("\\\\{h}\\sysvol")))
+    // Windows accepts forward slashes too.
+    let cmd = value.splitn(3, ',').nth(2).unwrap_or(value).to_ascii_lowercase().replace('/', "\\");
+    cmd.split("\\\\").skip(1).any(|path| {
+        !trusted.iter().any(|h| path.strip_prefix(h.as_str()).is_some_and(|rest| rest.starts_with("\\sysvol\\")))
+    })
 }
 
 impl Check for DisplaySpecifierMenus {
@@ -394,5 +397,16 @@ mod tests {
         assert_eq!(run(&DisplaySpecifierMenus, &snap), Outcome::Pass);
         snap.misc.display_specifier_menus = Some(vec![m("2,Evil,\\\\fileserver\\share\\a.exe")]);
         assert!(matches!(run(&DisplaySpecifierMenus, &snap), Outcome::Finding { severity: Severity::Medium, .. }));
+    }
+
+    #[test]
+    fn sysvol_allowlist_cannot_be_bypassed() {
+        let trusted = vec!["corp.example".to_owned()];
+        let out = |cmd: &str| outside_sysvol(&format!("1,x,{cmd}"), &trusted);
+        assert!(!out(r"\\corp.example\SYSVOL\tool.exe"));
+        assert!(out(r"\\evil\s\a.exe \\corp.example\sysvol\x"));
+        assert!(out(r"\\corp.example\sysvol-evil\a.exe"));
+        assert!(out("//evil/share/a.exe"));
+        assert!(out("http://evil/a.hta"));
     }
 }

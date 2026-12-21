@@ -31,7 +31,8 @@ fn label(ctx: &Context<'_>, guid: &str) -> String {
 
 /// Everyone, Authenticated Users, Users, Anonymous, Domain Users, Domain Computers (SID or name).
 fn broad(p: &str) -> bool {
-    let p = p.trim().to_ascii_uppercase();
+    // Unicode-aware: the list contains German names with umlauts.
+    let p = p.trim().to_uppercase();
     if matches!(p.as_str(), "S-1-1-0" | "S-1-5-11" | "S-1-5-32-545" | "S-1-5-7") {
         return true;
     }
@@ -239,7 +240,7 @@ impl Check for BroadGroupMembers {
         let mut affected = Vec::new();
         for g in &gpos {
             for add in &g.group_adds {
-                let grp = add.group.to_ascii_uppercase();
+                let grp = add.group.to_uppercase();
                 // Users and Power Users: broad members are the Windows default.
                 if matches!(grp.as_str(), "S-1-5-32-545" | "S-1-5-32-547") || grp.starts_with("USERS") || grp.starts_with("POWER USERS") || grp.starts_with("BENUTZER") {
                     continue;
@@ -527,5 +528,11 @@ mod tests {
         assert!(aff[0].detail.contains("wsh") && aff[0].detail.contains("wsf"));
         g.notepad_extensions = SCRIPT_EXT.iter().map(|s| (*s).to_owned()).collect();
         assert_eq!(ScriptExtensions.run(&Context::new(&snap_with(vec![g]), &t)), Outcome::Pass);
+    }
+
+    #[test]
+    fn broad_matches_lowercase_umlauts() {
+        assert!(broad("Domänen-Benutzer"));
+        assert!(broad(r"CORP\domänencomputer"));
     }
 }
