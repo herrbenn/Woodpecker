@@ -37,6 +37,12 @@ pub struct MiscInfo {
     /// (DN, creator SID) of computers with mS-DS-CreatorSID, i.e. joined by a non-admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined_computers: Option<Vec<(String, Sid)>>,
+    /// (user DN, server) of UNC logon scripts in scriptPath.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logon_script_servers: Option<Vec<(String, String)>>,
+    /// DNs of enabled users whose pwdLastSet changed later than their password hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faked_pwd_changes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

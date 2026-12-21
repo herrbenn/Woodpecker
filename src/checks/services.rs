@@ -122,6 +122,94 @@ impl Check for DuplicateSpns {
     }
 }
 
+pub struct FakedPasswordChange;
+
+static HYG_023: CheckMeta = CheckMeta {
+    id: "HYG-023",
+    title: "Kennwortalter zurückgesetzt ohne neues Kennwort",
+    category: Category::AccountHygiene,
+    rationale: "pwdLastSet ist jünger als der Kennwort-Hash: etwa durch Setzen und Entfernen von \
+                „Kennwort bei nächster Anmeldung ändern“. Altersprüfungen sehen dann ein frisches \
+                Kennwort, obwohl es das alte ist.",
+    recommendation: "Ein echtes Kennwort-Zurücksetzen erzwingen und die Ursache klären.",
+    references: &[REF],
+};
+
+impl Check for FakedPasswordChange {
+    fn meta(&self) -> &'static CheckMeta {
+        &HYG_023
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(dns) = &ctx.snap.misc.faked_pwd_changes else {
+            return Outcome::NotApplicable("Replikationsmetadaten nicht erfasst.".into());
+        };
+        let mut severity = Severity::Low;
+        let affected = dns
+            .iter()
+            .filter_map(|dn| ctx.account_index_by_dn(dn))
+            .filter_map(|i| {
+                if ctx.is_privileged(i) {
+                    severity = Severity::Medium;
+                }
+                ctx.snap.accounts.get(i)
+            })
+            .map(|a| AffectedObject::account(a, "pwdLastSet jünger als unicodePwd"))
+            .collect();
+        outcome(severity, "Konten mit scheinbar neuem Kennwort.", affected)
+    }
+}
+
+pub struct ForeignServers;
+
+static GPO_022: CheckMeta = CheckMeta {
+    id: "GPO-022",
+    title: "Skripte oder Dateien von Servern außerhalb der Gesamtstruktur",
+    category: Category::GroupPolicy,
+    rationale: "Wer diesen Server kontrolliert, führt Code auf den Computern oder bei den Benutzern \
+                dieser Domäne aus.",
+    recommendation: "Skripte und Dateien nach SYSVOL oder auf einen Server der Gesamtstruktur verlegen.",
+    references: &[REF],
+};
+
+impl Check for ForeignServers {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_022
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let Some(sysvol) = &ctx.snap.sysvol else {
+            return Outcome::NotApplicable("SYSVOL nicht geprüft.".into());
+        };
+        // shortcut: forest = DNS suffix of the forest root and this domain; short names are
+        // taken as internal. Separate domain trees would need the full domain list.
+        let own = [&ctx.snap.domain.dns_name, &ctx.snap.forest.root_domain_dns];
+        let foreign = |host: &str| {
+            host.contains('.')
+                && !own.iter().any(|d| {
+                    let d = d.to_ascii_lowercase();
+                    host == d || host.ends_with(&format!(".{d}"))
+                })
+        };
+        let users = ctx.snap.misc.logon_script_servers.iter().flatten();
+        let affected: Vec<_> = sysvol
+            .unc_servers
+            .iter()
+            .map(|(gpo, host)| (format!("GPO {gpo}"), host))
+            .chain(users.map(|(dn, host)| (dn.clone(), host)))
+            .filter(|(_, host)| foreign(host))
+            .map(|(name, host)| AffectedObject::new(name, String::new(), host.clone()))
+            .collect();
+        if !affected.is_empty() {
+            return outcome(Severity::High, "Verweise auf fremde Server.", affected);
+        }
+        if ctx.snap.misc.logon_script_servers.is_none() {
+            return Outcome::NotApplicable("scriptPath der Benutzer nicht erfasst.".into());
+        }
+        super::gpo::pass_unless_incomplete(ctx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +246,21 @@ mod tests {
         s.accounts.extend([bob, eve]);
         assert!(matches!(run(&DnsAdmins, &s), Outcome::Finding { .. }));
         assert!(matches!(run(&DuplicateSpns, &s), Outcome::Finding { .. }));
+    }
+
+    #[test]
+    fn foreign_servers_and_faked_changes() {
+        let mut s = base();
+        assert!(matches!(run(&FakedPasswordChange, &s), Outcome::NotApplicable(_)));
+        let admin = s.accounts[idx(&s, "Administrator")].dn.clone();
+        s.misc.faked_pwd_changes = Some(vec![admin]);
+        assert!(matches!(run(&FakedPasswordChange, &s), Outcome::Finding { severity: Severity::Medium, .. }));
+
+        let internal = format!("fs01.{}", s.domain.dns_name);
+        s.misc.logon_script_servers = Some(vec![("CN=a".into(), internal)]);
+        s.sysvol = Some(crate::model::Sysvol { unc_servers: vec![("{A}".into(), "fs01".into())], ..Default::default() });
+        assert_eq!(run(&ForeignServers, &s), Outcome::Pass);
+        s.sysvol.as_mut().unwrap().unc_servers.push(("{A}".into(), "files.other.tld".into()));
+        assert!(matches!(run(&ForeignServers, &s), Outcome::Finding { .. }));
     }
 }

@@ -216,6 +216,9 @@ pub struct Sysvol {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpo_settings: Vec<GpoSettings>,
     // ---- end GPO-013..GPO-018 ----
+    /// (GPO folder, server) of UNC paths in script lists and GPP Files.
+    #[serde(default)]
+    pub unc_servers: Vec<(String, String)>,
 }
 
 

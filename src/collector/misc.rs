@@ -2,6 +2,8 @@
 //! reads of the domain head, FRS container, schema and DisplaySpecifiers.
 
 use super::base_entry;
+use crate::model::time::parse_generalized_time;
+use super::sysvol::unc_hosts;
 use crate::error::{AdqError, Result};
 use crate::ldap::rootdse::RootDse;
 use crate::ldap::{Directory, Scope, SearchRequest};
@@ -23,7 +25,11 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let dmsa_class_guid = part(warnings, "dMSA-Schemaklasse", dmsa_class_guid(dir, &root.schema_nc));
     let subnets = part(warnings, "Subnetze", subnets(dir, &root.config_nc));
     let joined_computers = part(warnings, "mS-DS-CreatorSID", joined_computers(dir, domain_dn));
+    let logon_script_servers = part(warnings, "scriptPath", logon_script_servers(dir, domain_dn));
+    let faked_pwd_changes = part(warnings, "Replikationsmetadaten", faked_pwd_changes(dir, domain_dn));
     MiscInfo {
+        logon_script_servers,
+        faked_pwd_changes,
         joined_computers,
         smartcard_pwd_rotation,
         sysvol_uses_frs,
@@ -111,6 +117,47 @@ fn joined_computers<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Resu
     Ok(out)
 }
 
+fn logon_script_servers<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<Vec<(String, String)>> {
+    // \5c = backslash: scriptPath starting with \\
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, r"(scriptPath=\5c\5c*)", &["scriptPath"]);
+    let mut out = Vec::new();
+    for e in dir.search(&req)? {
+        if let Some(host) = e.first_str("scriptPath")?.and_then(|p| unc_hosts(p).into_iter().next()) {
+            out.push((e.dn.clone(), host));
+        }
+    }
+    Ok(out)
+}
+
+// shortcut: reads the metadata of every enabled user; restrict to admins if this gets too slow.
+fn faked_pwd_changes<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<Vec<String>> {
+    let filter = "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))";
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, filter, &["msDS-ReplAttributeMetaData"]);
+    let mut out = Vec::new();
+    for e in dir.search(&req)? {
+        let meta = e.strs("msDS-ReplAttributeMetaData")?;
+        let changed = |attr: &str| meta.iter().find_map(|x| originating_change(x, attr));
+        // A day of slack: both are written by the same password change.
+        if let (Some(set), Some(hash)) = (changed("pwdLastSet"), changed("unicodePwd"))
+            && set - hash > 86_400
+        {
+            out.push(e.dn.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// ftimeLastOriginatingChange of `attr` from one DS_REPL_ATTR_META_DATA XML value.
+fn originating_change(xml: &str, attr: &str) -> Option<i64> {
+    let tag = |name: &str| xml.split_once(&format!("<{name}>"))?.1.split_once(&format!("</{name}>")).map(|p| p.0);
+    if tag("pszAttributeName")? != attr {
+        return None;
+    }
+    // "2024-01-31T12:00:00Z" -> generalized time
+    let digits: String = tag("ftimeLastOriginatingChange")?.chars().filter(char::is_ascii_digit).collect();
+    parse_generalized_time(&format!("{digits}.0Z"))
+}
+
 /// shortcut: all locales are read (CN=409 alone would miss other languages); upgrade to a
 /// 409-only query if the container turns out to be large.
 fn display_menus<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Vec<DisplayMenu>> {
@@ -163,5 +210,15 @@ mod tests {
         assert!(smartcard_rotation(&mut d, "DC=x").unwrap());
         let mut d = One(vec![RawEntry::new("DC=x")]);
         assert!(!smartcard_rotation(&mut d, "DC=x").unwrap());
+    }
+
+    #[test]
+    fn repl_metadata_times() {
+        let meta = |a: &str, t: &str| format!("<DS_REPL_ATTR_META_DATA><pszAttributeName>{a}</pszAttributeName><ftimeLastOriginatingChange>{t}</ftimeLastOriginatingChange></DS_REPL_ATTR_META_DATA>");
+        let set = meta("pwdLastSet", "2024-03-01T00:00:00Z");
+        let hash = meta("unicodePwd", "2020-01-01T00:00:00Z");
+        let mut d = One(vec![RawEntry::new("CN=a").with("msDS-ReplAttributeMetaData", &[&set, &hash])]);
+        assert_eq!(faked_pwd_changes(&mut d, "DC=x").unwrap(), vec!["CN=a"]);
+        assert_eq!(unc_hosts(r"0CmdLine=\\Evil.other.tld\share\a.bat"), vec!["evil.other.tld"]);
     }
 }

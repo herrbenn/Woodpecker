@@ -49,6 +49,9 @@ const SECURITY_VALUES: &[(&str, &str)] = &[
 ];
 
 /// GPP files that can carry a cpassword attribute.
+/// GPO files that name scripts or files to fetch from a server.
+const PATH_FILES: &[&str] = &["scripts.ini", "psscripts.ini", "files.xml"];
+
 const GPP_FILES: &[&str] = &[
     "groups.xml",
     "services.xml",
@@ -126,7 +129,7 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             }
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let is_script = name.rsplit_once('.').is_some_and(|(_, ext)| SCRIPT_EXTENSIONS.contains(&ext));
-            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || POLICY_FILES.contains(&name.as_str()) || name == REGISTRY_POL || is_script) {
+            if !ft.is_file() || !(PATH_FILES.contains(&name.as_str()) || GPP_FILES.contains(&name.as_str()) || POLICY_FILES.contains(&name.as_str()) || name == REGISTRY_POL || is_script) {
                 continue;
             }
             let content = match entry.metadata() {
@@ -143,10 +146,39 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
                 continue;
             };
             out.files_scanned += 1;
+            if PATH_FILES.contains(&name.as_str()) {
+                unc_paths(out, &path, &bytes);
+            }
             handle(out, &path, &name, &bytes);
         }
     }
     Ok(())
+}
+
+/// Records only GPO folder and server name of every UNC path, never the path itself.
+fn unc_paths(out: &mut Sysvol, path: &Path, bytes: &[u8]) {
+    let full = path.to_string_lossy();
+    let Some(gpo) = full.split(['\\', '/']).find(|p| p.starts_with('{') && p.ends_with('}')) else {
+        return;
+    };
+    for host in unc_hosts(&super::sysvol_policy::decode(bytes)) {
+        let entry = (gpo.to_owned(), host);
+        if !out.unc_servers.contains(&entry) {
+            out.unc_servers.push(entry);
+        }
+    }
+}
+
+/// Server names of `\\server\share` occurrences, lower-case.
+pub(super) fn unc_hosts(text: &str) -> Vec<String> {
+    text.split("\\\\")
+        .skip(1)
+        .filter_map(|rest| {
+            let (host, _) = rest.split_once('\\')?;
+            let ok = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c));
+            ok.then(|| host.to_ascii_lowercase())
+        })
+        .collect()
 }
 
 fn rel(base: &Path, path: &Path) -> String {

@@ -316,6 +316,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(services::DnsAdmins),
         Box::new(services::HttpEnrollment),
         Box::new(services::DuplicateSpns),
+        Box::new(services::FakedPasswordChange),
+        Box::new(services::ForeignServers),
     ]
 }
 

@@ -64,6 +64,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-020 | sIDHistory aus unbekannten Domänen |
 | HYG-021 | Computerkonten von nicht privilegierten Benutzern aufgenommen |
 | HYG-022 | Doppelt vergebene SPNs |
+| HYG-023 | Kennwortalter zurückgesetzt ohne neues Kennwort |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -140,6 +141,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-019 | SeTrustedCredManAccessPrivilege per Gruppenrichtlinie vergeben |
 | GPO-020 | Defender-ASR-Regeln nicht per Gruppenrichtlinie gesetzt |
 | GPO-021 | WSUS über HTTP darf den Proxy des Benutzers verwenden |
+| GPO-022 | Skripte oder Dateien von Servern außerhalb der Gesamtstruktur |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.
