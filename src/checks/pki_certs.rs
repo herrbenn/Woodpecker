@@ -178,6 +178,7 @@ mod tests {
         s.collected_at = 1_765_965_600; // 2025-12
         s.pki = Some(Pki {
             authorities: vec![CertAuthority {
+                enrollment_urls: None,
                 name: "CORP-CA".into(),
                 dn: "CN=CORP-CA".into(),
                 dns_host_name: None,

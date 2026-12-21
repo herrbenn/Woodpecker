@@ -25,6 +25,7 @@ pub mod pki;
 pub mod pki_certs;
 pub mod privileged;
 pub mod rodc;
+pub mod services;
 #[cfg(test)]
 pub(crate) mod testutil;
 
@@ -310,6 +311,11 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(delegated::UnknownSidHistory),
         Box::new(delegated::ComputersJoinedByUsers),
         Box::new(gpo_policy::CredManTrustedCaller),
+        Box::new(gpo_pol::AsrRules),
+        Box::new(gpo_pol::WsusUserProxy),
+        Box::new(services::DnsAdmins),
+        Box::new(services::HttpEnrollment),
+        Box::new(services::DuplicateSpns),
     ]
 }
 

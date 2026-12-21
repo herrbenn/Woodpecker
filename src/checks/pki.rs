@@ -493,6 +493,7 @@ mod tests {
         let mut snap = base();
         snap.pki = Some(Pki {
             authorities: vec![CertAuthority {
+                enrollment_urls: None,
                 name: "CORP-CA".into(),
                 dn: "CN=CORP-CA,CN=Enrollment Services".into(),
                 dns_host_name: None,

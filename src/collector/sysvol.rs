@@ -189,11 +189,15 @@ const POL_KEYS: &[(&str, &str)] = &[
     (r"software\policies\microsoft\windows defender", "disableantispyware"),
     (r"software\policies\microsoft\windows defender\real-time protection", "disablerealtimemonitoring"),
     (r"software\policies\microsoft\windows\lanmanworkstation", "allowinsecureguestauth"),
+    (r"software\policies\microsoft\windows\windowsupdate", "setproxybehaviorforupdatedetection"),
 ];
+/// Attack surface reduction rules; value names are the rule GUIDs.
+const ASR_KEY: &str = r"software\policies\microsoft\windows defender\windows defender exploit guard\asr\rules";
 const HARDENED_KEY: &str = r"software\policies\microsoft\windows\networkprovider\hardenedpaths";
 
 fn pol_wanted(key: &str, value: &str) -> bool {
     POL_KEYS.contains(&(key, value))
+        || key == ASR_KEY
         // Only the SYSVOL/NETLOGON (or \\*\* wildcard) entries are of interest.
         || (key == HARDENED_KEY && (value.contains("sysvol") || value.contains("netlogon") || value.ends_with("\\*")))
 }

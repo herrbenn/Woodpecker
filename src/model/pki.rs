@@ -95,6 +95,9 @@ pub struct CertAuthority {
     pub templates: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_descriptor: Option<Bytes>,
+    /// URLs from msPKI-Enrollment-Servers; None = old snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enrollment_urls: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

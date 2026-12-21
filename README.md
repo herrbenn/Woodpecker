@@ -33,6 +33,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-013 | Admin-Kontextmenü (DisplaySpecifier) zeigt außerhalb von SYSVOL |
 | PRIV-014 | Privilegierte Konten mit E-Mail-Adresse |
 | PRIV-015 | OUs erlauben nicht privilegierten Principals das Anlegen von dMSAs (BadSuccessor) |
+| PRIV-016 | Mitglieder der Gruppe DnsAdmins |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -62,6 +63,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-019 | UPN-Präfix gleicht dem Anmeldenamen eines anderen Kontos |
 | HYG-020 | sIDHistory aus unbekannten Domänen |
 | HYG-021 | Computerkonten von nicht privilegierten Benutzern aufgenommen |
+| HYG-022 | Doppelt vergebene SPNs |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -116,6 +118,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PKI-009 | CA-Zertifikat mit zu kurzem RSA-Schlüssel (<2048 Bit; Root <3072 Bit mit Laufzeit nach 2030) |
 | PKI-010 | CA-Zertifikat mit schwachem Signatur-Hash (MD2/MD4/MD5/SHA-0/SHA-1) |
 | PKI-011 | CA-Zertifikat mit schwachem RSA-Exponenten (<65537) oder DSA-Schlüssel |
+| PKI-012 | Zertifikatregistrierung über unverschlüsseltes HTTP |
 | GPO-001 | Kennwörter in Gruppenrichtlinien-Einstellungen (GPP cpassword, MS14-025) |
 | GPO-002 | Änderungsrechte auf GPOs, die für Domäne oder Domain Controller gelten |
 | GPO-003 | Mögliche Klartext-Kennwörter in Skripten auf SYSVOL/NETLOGON |
@@ -135,6 +138,8 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-017 | GPO vergibt gefährliche Benutzerrechte an breite Gruppen |
 | GPO-018 | Skript-Dateiendungen werden nicht im Editor geöffnet (GPP Ordneroptionen) |
 | GPO-019 | SeTrustedCredManAccessPrivilege per Gruppenrichtlinie vergeben |
+| GPO-020 | Defender-ASR-Regeln nicht per Gruppenrichtlinie gesetzt |
+| GPO-021 | WSUS über HTTP darf den Proxy des Benutzers verwenden |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.

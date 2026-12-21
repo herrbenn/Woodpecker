@@ -359,6 +359,104 @@ impl Check for InsecureGuestLogons {
     }
 }
 
+// ---------------------------------------------------------------- GPO-020
+
+const K_ASR: &str = r"software\policies\microsoft\windows defender\windows defender exploit guard\asr\rules";
+/// (rule GUID, short name) of the rules every Windows client should block.
+const ASR_RULES: &[(&str, &str)] = &[
+    ("9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2", "Diebstahl aus LSASS"),
+    ("d4f940ab-401b-4efc-aadc-ad5f3c50688a", "Office startet Kindprozesse"),
+    ("3b576869-a4ec-4529-8536-b80a7769e899", "Office erzeugt ausführbare Dateien"),
+    ("75668c1f-73b5-4cf0-bb93-3ecf5cb7cc84", "Office injiziert in Prozesse"),
+    ("be9ba2d9-53ea-4cdc-84e5-9b1eeee46550", "Ausführbare Inhalte aus E-Mails"),
+    ("5beb7efe-fd9a-4556-801d-275e5ffc04cc", "Verschleierte Skripte"),
+    ("d3e037e1-3eb8-44c8-a917-57927947596d", "JS/VBS startet heruntergeladene Programme"),
+];
+
+pub struct AsrRules;
+
+static GPO_020: CheckMeta = CheckMeta {
+    id: "GPO-020",
+    title: "Defender-ASR-Regeln nicht per Gruppenrichtlinie gesetzt",
+    category: Category::GroupPolicy,
+    rationale: "Die Regeln zur Verringerung der Angriffsfläche blockieren gängige Wege von Office- \
+                und Skript-Malware. Geprüft werden alle GPOs, auch unverknüpfte.",
+    recommendation: "Die Regeln per GPO auf „Blockieren“ setzen (erst im Überwachungsmodus testen). \
+                     Wer ASR über Intune verwaltet, kann diesen Fund ignorieren.",
+    references: &["https://learn.microsoft.com/de-de/defender-endpoint/attack-surface-reduction-rules-reference"],
+};
+
+impl Check for AsrRules {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_020
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        if let Err(o) = linked(ctx) {
+            return o;
+        }
+        // Clients sit in OUs whose links are not collected, so every GPO counts.
+        let settings = ctx.snap.sysvol.iter().flat_map(|s| &s.policy_settings);
+        let active: Vec<&str> = settings
+            // 1 = block, 6 = warn
+            .filter(|p| p.key == K_ASR && matches!(text(p), "1" | "6"))
+            .map(|p| p.value.as_str())
+            .collect();
+        let affected: Vec<_> = ASR_RULES
+            .iter()
+            .filter(|(guid, _)| !active.contains(guid))
+            .map(|(guid, name)| AffectedObject::new((*name).to_owned(), String::new(), *guid))
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        match super::gpo::pass_unless_incomplete(ctx) {
+            Outcome::Pass => Outcome::Finding {
+                severity: Severity::Low,
+                summary: format!("{} wichtige ASR-Regeln sind in keiner GPO aktiv.", affected.len()),
+                affected,
+            },
+            incomplete => incomplete,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- GPO-021
+
+pub struct WsusUserProxy;
+
+static GPO_021: CheckMeta = CheckMeta {
+    id: "GPO-021",
+    title: "WSUS über HTTP darf den Proxy des Benutzers verwenden",
+    category: Category::GroupPolicy,
+    rationale: "Ein normaler Benutzer kann dann den Proxy setzen, die Updatesuche abfangen und \
+                gefälschte Updates einschleusen, die als SYSTEM installiert werden.",
+    recommendation: "WSUS auf HTTPS umstellen und „Benutzerproxy als Fallback“ deaktivieren.",
+    references: &["https://learn.microsoft.com/de-de/windows-server/administration/windows-server-update-services/deploy/2-configure-wsus"],
+};
+
+impl Check for WsusUserProxy {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_021
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let http = match linked(ctx) {
+            Ok(s) => s.iter().any(|p| p.key == K_WU && p.value == "wuserver" && text(p).to_ascii_lowercase().starts_with("http://")),
+            Err(o) => return o,
+        };
+        presence(
+            ctx,
+            |p| {
+                (http && is(p, K_WU, "setproxybehaviorforupdatedetection") && dword(p) == Some(1))
+                    .then(|| "SetProxyBehaviorForUpdateDetection = 1".to_owned())
+            },
+            Severity::High,
+            |n| format!("{n} GPOs erlauben den Benutzerproxy bei WSUS über HTTP."),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
@@ -472,5 +570,18 @@ mod tests {
         let Outcome::Finding { affected, .. } = run(&DefenderDisabled, &snap) else { panic!("Fund erwartet") };
         assert!(affected[0].detail.starts_with("DisableRealtimeMonitoring"));
         assert!(matches!(run(&InsecureGuestLogons, &snap), Outcome::Finding { severity: Severity::Medium, .. }));
+    }
+
+    #[test]
+    fn asr_and_wsus_proxy() {
+        let snap = snap_with(vec![]);
+        assert!(matches!(run(&AsrRules, &snap), Outcome::Finding { .. }));
+        let all = ASR_RULES.iter().map(|(g, _)| set("{C}", K_ASR, g, PolData::Text("1".into()))).collect();
+        assert_eq!(run(&AsrRules, &snap_with(all)), Outcome::Pass);
+
+        let proxy = set("{A}", K_WU, "setproxybehaviorforupdatedetection", PolData::Dword(1));
+        assert_eq!(run(&WsusUserProxy, &snap_with(vec![proxy.clone()])), Outcome::Pass);
+        let url = set("{A}", K_WU, "wuserver", PolData::Text("http://wsus:8530".into()));
+        assert!(matches!(run(&WsusUserProxy, &snap_with(vec![proxy, url])), Outcome::Finding { .. }));
     }
 }

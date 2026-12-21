@@ -260,7 +260,7 @@ pub fn parse_domain_policy(e: &RawEntry) -> Result<PasswordPolicy> {
     })
 }
 
-pub const CA_ATTRS: &[&str] = &["cn", "dNSHostName", "certificateTemplates", "nTSecurityDescriptor"];
+pub const CA_ATTRS: &[&str] = &["cn", "dNSHostName", "certificateTemplates", "nTSecurityDescriptor", "msPKI-Enrollment-Servers"];
 
 pub const TEMPLATE_ATTRS: &[&str] = &[
     "cn",
@@ -349,6 +349,15 @@ pub fn parse_ca(e: &RawEntry) -> Result<CertAuthority> {
         dn: e.dn.clone(),
         dns_host_name: opt_str(e, "dNSHostName")?,
         templates: e.strs("certificateTemplates")?,
+        // Each value is "priority\nauthType\nrenewalOnly\nURL[ URL…]".
+        enrollment_urls: Some(
+            e.strs("msPKI-Enrollment-Servers")?
+                .iter()
+                .flat_map(|v| v.split_whitespace())
+                .filter(|p| p.contains("://"))
+                .map(str::to_owned)
+                .collect(),
+        ),
         security_descriptor: sd_of(e),
     })
 }
