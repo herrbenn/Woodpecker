@@ -17,7 +17,9 @@ use crate::model::sid::well_known::{
     RID_ENTERPRISE_ADMINS, RID_GROUP_POLICY_CREATOR_OWNERS, RID_SCHEMA_ADMINS,
 };
 use crate::model::{
-    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot, pki::Pki,
+    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, SNAPSHOT_FORMAT_VERSION, Sid, Snapshot,
+    pki::{CaCert, Pki},
+    x509,
 };
 
 /// Safety net against servers that never finish a range sequence.
@@ -479,9 +481,57 @@ fn collect_pki<D: Directory + ?Sized>(dir: &mut D, config_nc: &str, warnings: &m
             None
         }
     };
+    pki.ca_certs = collect_ca_certs(dir, &pks, warnings);
     pki.ntauth_sd = read_sd(dir, &format!("CN=NTAuthCertificates,{pks}"), warnings);
     pki.templates_container_sd = read_sd(dir, &templates_dn, warnings);
     Some(pki)
+}
+
+/// cACertificate of enterprise CAs, root CAs and AIA (intermediates), reduced
+/// to derived facts. A container that cannot be read → warning and None
+/// (checks n/a); unparseable certificates are skipped with a warning.
+fn collect_ca_certs<D: Directory + ?Sized>(dir: &mut D, pks: &str, warnings: &mut Vec<String>) -> Option<Vec<CaCert>> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for container in ["Enrollment Services", "Certification Authorities", "AIA"] {
+        let req = SearchRequest::new(
+            &format!("CN={container},{pks}"),
+            Scope::OneLevel,
+            "(cACertificate=*)",
+            &["cn", "cACertificate"],
+        );
+        let entries = match dir.search(&req) {
+            Ok(v) => v,
+            Err(AdqError::NoSuchObject(_)) => continue,
+            Err(e) => {
+                warnings.push(format!("CA-Zertifikate ({container}) nicht lesbar: {e}"));
+                return None;
+            }
+        };
+        for e in &entries {
+            for der in e.values("cACertificate") {
+                if !seen.insert(der.clone()) {
+                    continue; // same certificate in several containers
+                }
+                match x509::parse(der) {
+                    Some(f) => out.push(CaCert {
+                        source: container.to_owned(),
+                        dn: e.dn.clone(),
+                        subject_cn: if f.subject_cn.is_empty() { e.first_str("cn").ok().flatten().unwrap_or("").to_owned() } else { f.subject_cn },
+                        is_root: f.self_signed,
+                        key_alg: f.key_alg,
+                        key_bits: f.key_bits,
+                        exponent: f.exponent,
+                        sig_hash: f.sig_hash,
+                        sig_oid: f.sig_oid,
+                        not_after: f.not_after,
+                    }),
+                    None => warnings.push(format!("CA-Zertifikat in {} nicht lesbar (kein gültiges X.509).", e.dn)),
+                }
+            }
+        }
+    }
+    Some(out)
 }
 
 /// GPO objects with owner + DACL and the links on the domain root and on
@@ -823,8 +873,23 @@ mod tests {
                 .with("msPKI-Cert-Template-OID", &["1.2.3.4"])
                 .with("msDS-OIDToGroupLink", &["CN=Linked,CN=Users,DC=corp,DC=example"])],
         );
+        let der = x509::fixture::rsa_cert("Root", "Root", 1024, &[1, 0, 1], &x509::fixture::SHA1_RSA, "301231235959Z");
+        d.add(
+            &format!("CN=AIA,{pks}"),
+            Scope::OneLevel,
+            None,
+            vec![
+                RawEntry::new("CN=Root,CN=AIA").with("cn", &["Root"]).with_bin("cACertificate", der.clone()),
+                RawEntry::new("CN=Dup,CN=AIA").with_bin("cACertificate", der),
+                RawEntry::new("CN=Bad,CN=AIA").with_bin("cACertificate", vec![1, 2]),
+            ],
+        );
         let snap = collect(&mut d, &root(), meta(), &mut |_| {}).unwrap();
         let pki = snap.pki.unwrap();
+        let certs = pki.ca_certs.as_deref().unwrap();
+        assert_eq!(certs.len(), 1, "Duplikat und Müll werden übersprungen");
+        assert_eq!((certs[0].key_bits, certs[0].is_root, certs[0].sig_hash.as_str()), (1024, true, "SHA-1"));
+        assert!(snap.warnings.iter().any(|w| w.contains("CN=Bad,CN=AIA")));
         assert_eq!(pki.templates[0].issuance_policies, vec!["1.2.3.4"]);
         let links = pki.oid_group_links.as_deref().unwrap();
         assert_eq!(links[0].group_dn, "CN=Linked,CN=Users,DC=corp,DC=example");

@@ -14,6 +14,7 @@ pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
 pub mod pki;
+pub mod pki_certs;
 pub mod privileged;
 #[cfg(test)]
 pub(crate) mod testutil;
@@ -233,6 +234,9 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(pki::Esc9),
         Box::new(pki::Esc15),
         Box::new(pki::Esc13),
+        Box::new(pki_certs::WeakKeyLength),
+        Box::new(pki_certs::WeakSignatureHash),
+        Box::new(pki_certs::WeakKeyParameters),
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),

@@ -42,6 +42,33 @@ pub struct Pki {
     /// None = not read (older snapshot or no access).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oid_group_links: Option<Vec<OidGroupLink>>,
+    /// Derived facts of CA certificates (Enrollment Services, Certification
+    /// Authorities, AIA). None = not read (older snapshot or no access).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_certs: Option<Vec<CaCert>>,
+}
+
+/// One CA certificate; only derived facts, never the raw certificate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaCert {
+    /// Container the certificate was found in.
+    pub source: String,
+    pub dn: String,
+    pub subject_cn: String,
+    /// issuer == subject
+    pub is_root: bool,
+    /// "RSA", "DSA", "EC" or OID.
+    pub key_alg: String,
+    /// 0 = unknown.
+    pub key_bits: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exponent: Option<u64>,
+    /// "MD2", "MD4", "MD5", "SHA-0", "SHA-1", "SHA-2" or "unbekannt".
+    pub sig_hash: String,
+    pub sig_oid: String,
+    /// Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_after: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

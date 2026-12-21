@@ -503,6 +503,7 @@ mod tests {
             ntauth_sd: None,
             templates_container_sd: None,
             oid_group_links: Some(vec![]),
+            ca_certs: None,
         });
         snap
     }
