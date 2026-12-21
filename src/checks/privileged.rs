@@ -447,6 +447,109 @@ impl Check for DisabledPrivileged {
     }
 }
 
+// ---------------------------------------------------------------- PRIV-011
+
+pub struct PrivilegedAccountCount;
+
+static PRIV_011: CheckMeta = CheckMeta {
+    id: "PRIV-011",
+    title: "Zu viele aktive Konten in privilegierten Gruppen",
+    category: Category::PrivilegedAccounts,
+    rationale: "Jedes aktive Konto mit Tier-0-Rechten ist ein Angriffsziel (Phishing, Kennwort-\
+                diebstahl, Pass-the-Hash). Sehr große Zahlen privilegierter Konten deuten auf \
+                ausgeuferte Rechtevergabe hin und sind kaum noch zu überwachen.",
+    recommendation: "Mitgliedschaften in privilegierten Gruppen inventarisieren und auf das \
+                     Nötigste reduzieren; Administrationsaufgaben über delegierte Rechte \
+                     (Least Privilege) statt über Domänenadministratoren abbilden, nicht mehr \
+                     benötigte Konten entfernen.",
+    references: &[REF_PRIV_GROUPS, REF_SECURING_DA],
+};
+
+impl Check for PrivilegedAccountCount {
+    fn meta(&self) -> &'static CheckMeta {
+        &PRIV_011
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        // privileged_accounts() is already expanded and deduplicated per account.
+        let active: Vec<_> = ctx
+            .privileged_accounts()
+            .filter(|(_, a)| a.kind == AccountKind::User && a.is_enabled())
+            .collect();
+        let n = active.len();
+        let t = ctx.thresholds;
+        let severity = if n > t.privileged_accounts_high as usize {
+            Severity::High
+        } else if n > t.privileged_accounts_warn as usize {
+            Severity::Medium
+        } else {
+            return Outcome::Pass;
+        };
+        // shortcut: lists every account (can be long), upgrade by capping if reports get unwieldy.
+        let affected = active
+            .iter()
+            .map(|(i, a)| {
+                AffectedObject::account(a, format!("Gruppen: {}", ctx.privileged_groups_of(*i).join(", ")))
+            })
+            .collect();
+        Outcome::Finding {
+            severity,
+            summary: format!(
+                "{n} aktive Benutzerkonten in privilegierten Gruppen (Schwellwerte: > {} mittel, > {} hoch).",
+                t.privileged_accounts_warn, t.privileged_accounts_high
+            ),
+            affected,
+        }
+    }
+}
+
+#[cfg(test)]
+mod priv011_tests {
+    use super::super::testutil::*;
+    use super::*;
+    use crate::config::Thresholds;
+    use crate::model::sid::well_known as wk;
+
+    fn snap_with(n: u32) -> crate::model::Snapshot {
+        let mut snap = base();
+        let users: Vec<_> = (0..n).map(|i| user(&format!("adm{i}"), 3000 + i)).collect();
+        let dns: Vec<String> = users.iter().map(|u| u.dn.clone()).collect();
+        snap.accounts.extend(users);
+        let refs: Vec<&str> = dns.iter().map(String::as_str).collect();
+        set_group_members(&mut snap, wk::RID_DOMAIN_ADMINS, &refs);
+        snap
+    }
+
+    fn sev(snap: &crate::model::Snapshot, t: &Thresholds) -> Option<Severity> {
+        match PrivilegedAccountCount.run(&Context::new(snap, t)) {
+            Outcome::Finding { severity, .. } => Some(severity),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn thresholds() {
+        let t = Thresholds::default();
+        assert_eq!(sev(&snap_with(10), &t), None);
+        // +1 Administrator from base()
+        assert_eq!(sev(&snap_with(49), &t), None);
+        assert_eq!(sev(&snap_with(50), &t), Some(Severity::Medium));
+        assert_eq!(sev(&snap_with(100), &t), Some(Severity::High));
+        let strict = Thresholds { privileged_accounts_warn: 5, privileged_accounts_high: 8, ..t };
+        assert_eq!(sev(&snap_with(6), &strict), Some(Severity::Medium));
+    }
+
+    #[test]
+    fn disabled_not_counted() {
+        let t = Thresholds::default();
+        let mut snap = snap_with(60);
+        for a in snap.accounts.iter_mut().filter(|a| a.sam.starts_with("adm")) {
+            a.uac |= uac::ACCOUNTDISABLE;
+        }
+        assert_eq!(sev(&snap, &t), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;

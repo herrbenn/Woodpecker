@@ -184,6 +184,7 @@ pub struct CheckResult {
 pub fn registry() -> Vec<Box<dyn Check>> {
     vec![
         Box::new(privileged::PrivilegedGroupMembers),
+        Box::new(privileged::PrivilegedAccountCount),
         Box::new(privileged::PrivilegedDelegationProtection),
         Box::new(privileged::PrivilegedPasswordHygiene),
         Box::new(privileged::OrphanedAdminCount),
@@ -199,6 +200,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(delegation::UnconstrainedDelegation),
         Box::new(delegation::ConstrainedDelegation),
         Box::new(delegation::ResourceBasedDelegation),
+        Box::new(delegation::KrbtgtDelegation),
         Box::new(delegation::WeakEncryptionTypes),
         Box::new(hygiene::PasswordNotRequired),
         Box::new(accounts::ReversibleEncryption),
@@ -216,6 +218,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(domain::RecycleBin),
         Box::new(domain::LapsCoverage),
         Box::new(domain::Trusts),
+        Box::new(domain::TrustTgtDelegation),
         Box::new(hardening::PreWindows2000Access),
         Box::new(hardening::AnonymousLdap),
         Box::new(hardening::DsHeuristicsMisc),

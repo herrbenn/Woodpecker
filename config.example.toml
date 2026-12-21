@@ -20,3 +20,5 @@ replication_slack_days = 14            # Zuschlag für lastLogonTimestamp-Replik
 privileged_password_max_age_days = 365
 krbtgt_password_max_age_days = 180
 backup_max_age_days = 7                # letzte AD-Sicherung (dSASignature)
+privileged_accounts_warn = 50          # PRIV-011: aktive privilegierte Konten, ab hier Mittel
+privileged_accounts_high = 100         # PRIV-011: ab hier Hoch

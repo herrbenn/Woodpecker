@@ -294,6 +294,96 @@ impl Check for WeakEncryptionTypes {
     }
 }
 
+// ---------------------------------------------------------------- KRB-008
+
+pub struct KrbtgtDelegation;
+
+static KRB_008: CheckMeta = CheckMeta {
+    id: "KRB-008",
+    title: "Delegation auf den krbtgt-Dienst",
+    category: Category::KerberosDelegation,
+    rationale: "Darf ein Konto per eingeschränkter Delegation auf einen krbtgt-SPN delegieren, \
+                kann es sich Ticket Granting Tickets für beliebige Benutzer – auch Administratoren – \
+                ausstellen lassen. Das entspricht praktisch der Kontrolle über die Domäne und ist \
+                ein bekannter Persistenzmechanismus.",
+    recommendation: "Den krbtgt-Eintrag aus msDS-AllowedToDelegateTo entfernen und prüfen, wer ihn \
+                     gesetzt hat. Betroffenes Konto als kompromittiert behandeln, krbtgt-Kennwort \
+                     zweimal zurücksetzen.",
+    references: &[REF_DELEGATION],
+};
+
+impl Check for KrbtgtDelegation {
+    fn meta(&self) -> &'static CheckMeta {
+        &KRB_008
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        // shortcut: matches the service class "krbtgt" only, not other aliases of the KDC, upgrade if such a variant is known.
+        let affected: Vec<_> = ctx
+            .accounts()
+            .filter_map(|(_, a)| {
+                let hits: Vec<&str> = a
+                    .allowed_to_delegate_to
+                    .iter()
+                    .filter(|s| s.split('/').next().is_some_and(|c| c.eq_ignore_ascii_case("krbtgt")))
+                    .map(String::as_str)
+                    .collect();
+                (!hits.is_empty()).then(|| {
+                    let state = if a.is_enabled() { "aktiviert" } else { "deaktiviert" };
+                    AffectedObject::account(a, format!("{}; {state}; Ziele: {}", kind_label(a), hits.join(", ")))
+                })
+            })
+            .collect();
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity: Severity::Critical,
+            summary: format!("{} Konten dürfen auf krbtgt delegieren.", affected.len()),
+            affected,
+        }
+    }
+}
+
+#[cfg(test)]
+mod krb008_tests {
+    use super::super::testutil::*;
+    use super::*;
+    use crate::config::Thresholds;
+
+    fn run(snap: &crate::model::Snapshot) -> Outcome {
+        let t = Thresholds::default();
+        KrbtgtDelegation.run(&Context::new(snap, &t))
+    }
+
+    #[test]
+    fn krbtgt_target() {
+        let mut snap = base();
+        assert_eq!(run(&snap), Outcome::Pass);
+        let mut ok = user("svc_ok", 2000);
+        ok.allowed_to_delegate_to = vec!["cifs/fs01.corp.example".into(), "http/krbtgt.corp.example".into()];
+        snap.accounts.push(ok);
+        assert_eq!(run(&snap), Outcome::Pass);
+        let mut bad = user("svc_bad", 2001);
+        bad.allowed_to_delegate_to = vec!["KRBTGT/CORP.EXAMPLE".into()];
+        snap.accounts.push(bad);
+        let Outcome::Finding { severity, affected, .. } = run(&snap) else { panic!() };
+        assert_eq!(severity, Severity::Critical);
+        assert_eq!(affected.len(), 1);
+    }
+
+    #[test]
+    fn disabled_still_reported() {
+        let mut snap = base();
+        let mut bad = user("svc_bad", 2001);
+        bad.uac |= uac::ACCOUNTDISABLE;
+        bad.allowed_to_delegate_to = vec!["krbtgt/corp.example".into()];
+        snap.accounts.push(bad);
+        let Outcome::Finding { affected, .. } = run(&snap) else { panic!() };
+        assert!(affected[0].detail.contains("deaktiviert"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;
