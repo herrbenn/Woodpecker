@@ -58,7 +58,7 @@ pub fn account_attrs(legacy_laps: bool, windows_laps: bool) -> Vec<&'static str>
     v
 }
 
-pub const GROUP_ATTRS: &[&str] = &["sAMAccountName", "objectSid", "groupType", "adminCount", "member"];
+pub const GROUP_ATTRS: &[&str] = &["sAMAccountName", "objectSid", "groupType", "adminCount", "member", "whenCreated"];
 
 pub const DOMAIN_ATTRS: &[&str] = &[
     "objectSid",
@@ -218,6 +218,7 @@ pub fn parse_group(e: &RawEntry) -> Result<Group> {
         admin_count: e.first_i64("adminCount")? == Some(1),
         members: e.strs("member")?,
         security_descriptor: None,
+        when_created: generalized(e, "whenCreated")?,
     })
 }
 

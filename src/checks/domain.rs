@@ -316,7 +316,7 @@ impl Check for LapsCoverage {
         let candidates: Vec<_> = ctx
             .accounts()
             .filter(|(_, a)| {
-                a.kind == AccountKind::Computer && a.is_enabled() && !a.is_domain_controller()
+                a.kind == AccountKind::Computer && a.is_enabled() && !a.is_domain_controller() && !a.is_entra_sso()
             })
             .collect();
         if candidates.is_empty() {

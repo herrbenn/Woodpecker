@@ -185,6 +185,10 @@ impl Check for ForeignServers {
         // taken as internal. Separate domain trees would need the full domain list.
         let own = [&ctx.snap.domain.dns_name, &ctx.snap.forest.root_domain_dns];
         let foreign = |host: &str| {
+            // A private address is some internal server, not another organisation.
+            if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+                return !(ip.is_private() || ip.is_loopback() || ip.is_link_local());
+            }
             host.contains('.')
                 && !own.iter().any(|d| {
                     let d = d.to_ascii_lowercase();
@@ -195,7 +199,7 @@ impl Check for ForeignServers {
         let affected: Vec<_> = sysvol
             .unc_servers
             .iter()
-            .map(|(gpo, host)| (format!("GPO {gpo}"), host))
+            .map(|(gpo, host)| (super::gpo_pol::label(ctx, gpo), host))
             .chain(users.map(|(dn, host)| (dn.clone(), host)))
             .filter(|(_, host)| foreign(host))
             .map(|(name, host)| AffectedObject::new(name, String::new(), host.clone()))
@@ -231,6 +235,7 @@ mod tests {
         let mut eve = user("eve", 2002);
         eve.spns = vec!["http/WEB".into()];
         s.groups.push(Group {
+            when_created: None,
             sam: "DnsAdmins".into(),
             dn: format!("CN=DnsAdmins,{DOMAIN_DN}"),
             sid: dom_sid().with_rid(1101),
@@ -258,7 +263,7 @@ mod tests {
 
         let internal = format!("fs01.{}", s.domain.dns_name);
         s.misc.logon_script_servers = Some(vec![("CN=a".into(), internal)]);
-        s.sysvol = Some(crate::model::Sysvol { unc_servers: vec![("{A}".into(), "fs01".into())], ..Default::default() });
+        s.sysvol = Some(crate::model::Sysvol { unc_servers: vec![("{A}".into(), "fs01".into()), ("{A}".into(), "192.168.1.5".into())], ..Default::default() });
         assert_eq!(run(&ForeignServers, &s), Outcome::Pass);
         s.sysvol.as_mut().unwrap().unc_servers.push(("{A}".into(), "files.other.tld".into()));
         assert!(matches!(run(&ForeignServers, &s), Outcome::Finding { .. }));

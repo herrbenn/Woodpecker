@@ -458,6 +458,11 @@ impl Account {
                 || self.has_flag(uac::PARTIAL_SECRETS_ACCOUNT))
     }
 
+    /// Seamless-SSO account of Entra ID: no real computer, rated by HYG-012 only.
+    pub fn is_entra_sso(&self) -> bool {
+        self.sam.eq_ignore_ascii_case("AZUREADSSOACC$")
+    }
+
     pub fn is_rodc(&self) -> bool {
         self.kind == AccountKind::Computer && self.has_flag(uac::PARTIAL_SECRETS_ACCOUNT)
     }
@@ -478,6 +483,8 @@ pub struct Group {
     pub members: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_descriptor: Option<Bytes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_created: Option<i64>,
 }
 
 /// Member from a trusted domain (CN=ForeignSecurityPrincipals).

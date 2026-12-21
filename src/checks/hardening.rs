@@ -775,7 +775,7 @@ impl Check for AzureSsoPassword {
     }
 
     fn run(&self, ctx: &Context<'_>) -> Outcome {
-        let Some((_, a)) = ctx.accounts().find(|(_, a)| a.sam.eq_ignore_ascii_case("AZUREADSSOACC$")) else {
+        let Some((_, a)) = ctx.accounts().find(|(_, a)| a.is_entra_sso()) else {
             return Outcome::Pass;
         };
         let age = a.pwd_last_set.map(|t| ctx.age_days(t));
@@ -784,7 +784,11 @@ impl Check for AzureSsoPassword {
         }
         let (severity, detail) = match (a.pwd_last_set, age) {
             (Some(t), Some(d)) => (
-                if d > 180 { Severity::Medium } else { Severity::Low },
+                match d {
+                    ..=180 => Severity::Low,
+                    181..=365 => Severity::Medium,
+                    _ => Severity::High,
+                },
                 format!("Kennwort zuletzt am {} geändert (vor {d} Tagen)", format_date(t)),
             ),
             _ => (Severity::Medium, "Kennwort nie gesetzt".to_owned()),
@@ -897,8 +901,17 @@ mod tests {
         let i = idx(&snap, "AZUREADSSOACC$");
         snap.accounts[i].pwd_last_set = Some(days_ago(60));
         assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::Low);
-        snap.accounts[i].pwd_last_set = Some(days_ago(400));
+        snap.accounts[i].pwd_last_set = Some(days_ago(200));
         assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::Medium);
+        snap.accounts[i].pwd_last_set = Some(days_ago(400));
+        assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::High);
+        // Not a real computer: no LAPS or inactivity finding.
+        snap.accounts[i].last_logon_timestamp = Some(days_ago(400));
+        for o in [run(&crate::checks::domain::LapsCoverage, &snap), run(&crate::checks::accounts::InactiveComputers, &snap)] {
+            if let Outcome::Finding { affected, .. } = o {
+                assert!(affected.iter().all(|a| a.name != "AZUREADSSOACC$"));
+            }
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ const K_LANMAN: &str = r"software\policies\microsoft\windows\lanmanworkstation";
 const K_HARDENED: &str = r"software\policies\microsoft\windows\networkprovider\hardenedpaths";
 
 /// "Name {GUID}" if the GPO name is known, else the GUID.
-fn label(ctx: &Context<'_>, guid: &str) -> String {
+pub(super) fn label(ctx: &Context<'_>, guid: &str) -> String {
     ctx.snap
         .group_policy
         .as_ref()

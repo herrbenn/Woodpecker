@@ -64,6 +64,7 @@ pub fn computer(name: &str, rid: u32) -> Account {
 
 pub fn group(sam: &str, sid: Sid, members: &[&str]) -> Group {
     Group {
+        when_created: None,
         sam: sam.to_owned(),
         dn: format!("CN={sam},CN=Users,{DOMAIN_DN}"),
         sid,

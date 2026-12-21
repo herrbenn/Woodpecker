@@ -165,10 +165,6 @@ static HYG_016: CheckMeta = CheckMeta {
     references: &[REF_AES],
 };
 
-fn os_major(a: &Account) -> Option<u32> {
-    a.operating_system_version.as_deref()?.split('.').next()?.trim().parse().ok()
-}
-
 impl Check for NoAesKeys {
     fn meta(&self) -> &'static CheckMeta {
         &HYG_016
@@ -178,14 +174,11 @@ impl Check for NoAesKeys {
         if ctx.snap.domain.functional_level.is_some_and(|l| l < 2) {
             return Outcome::NotApplicable("Domänenfunktionsebene unter Windows Server 2008.".into());
         }
-        // Erstellzeit des ältesten DC mit Windows 6.x+ (>= 2008).
-        // shortcut: whenCreated des DC-Kontos statt Zeitpunkt der Heraufstufung; bei Fehlalarmen NTDS-Settings lesen.
-        let Some(first) = real_dcs(ctx)
-            .filter(|a| os_major(a).is_some_and(|m| m >= 6))
-            .filter_map(|a| a.when_created)
-            .min()
-        else {
-            return Outcome::NotApplicable("Kein DC ab Windows Server 2008 mit Erstellzeit ermittelbar.".into());
+        // RID 521 (Read-only Domain Controllers) entsteht mit dem ersten 2008-DC und bleibt,
+        // auch wenn alle damaligen DCs längst ersetzt sind.
+        let rodc_group = ctx.snap.domain.sid.with_rid(521);
+        let Some(first) = ctx.snap.groups.iter().find(|g| g.sid == rodc_group).and_then(|g| g.when_created) else {
+            return Outcome::NotApplicable("Einführung des ersten 2008-DC nicht ermittelbar (älterer Snapshot).".into());
         };
         let mut severity = Severity::Low;
         let mut affected = Vec::new();
@@ -472,6 +465,12 @@ mod tests {
         let mut snap = base();
         assert!(matches!(run(&NoAesKeys, &snap), Outcome::NotApplicable(_)));
         snap.accounts.push(dc("DC1", 1000));
+        // A replaced DC alone says nothing about AES keys.
+        assert!(matches!(run(&NoAesKeys, &snap), Outcome::NotApplicable(_)));
+        let mut rodcs = group("RODCs", dom_sid().with_rid(521), &[]);
+        rodcs.when_created = Some(days_ago(2000));
+        snap.groups.retain(|g| g.sid != rodcs.sid);
+        snap.groups.push(rodcs);
         let mut old = user("old", 3000);
         old.pwd_last_set = Some(days_ago(2500));
         snap.accounts.push(old);

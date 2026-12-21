@@ -46,8 +46,10 @@ fn access(p: &Principals, raw: Option<&Bytes>) -> Option<Access> {
             a.enroll.insert(p.name(sid));
         }
         // Any WriteProperty counts, also object-scoped: one attribute (name flag,
-        // EKUs, cACertificate …) is enough for ESC4/ESC5.
-        if full || m & (r::WRITE_DAC | r::WRITE_OWNER | r::GENERIC_WRITE | r::WRITE_PROP) != 0 {
+        // EKUs, cACertificate …) is enough for ESC4/ESC5. Default templates carry WriteProperty
+        // scoped to the enroll right, which names no attribute and so grants no write.
+        let write_prop = m & r::WRITE_PROP != 0 && !matches!(ace.object_type, Some(ENROLL) | Some(AUTO_ENROLL));
+        if full || write_prop || m & (r::WRITE_DAC | r::WRITE_OWNER | r::GENERIC_WRITE) != 0 {
             a.write.insert(p.name(sid));
         }
     }
@@ -612,6 +614,11 @@ mod tests {
         let sd = build::sd(&da(), &[build::allow_object(&wk::authenticated_users(), r::WRITE_PROP, name_flag_attr)]);
         let t = template("AttrWrite", &[eku::CLIENT_AUTH], 0, sd);
         assert!(matches!(run(&Esc4, &snap_with(vec![t])), Outcome::Finding { .. }));
+        // Enroll ACE of the default templates (RP|WP|CR on the enroll right): no write access.
+        let mask = r::READ_PROP | r::WRITE_PROP | r::CONTROL_ACCESS;
+        let sd = build::sd(&da(), &[build::allow_object(&wk::authenticated_users(), mask, ENROLL)]);
+        let t = template("DefaultUser", &[eku::CLIENT_AUTH], 0, sd);
+        assert_eq!(run(&Esc4, &snap_with(vec![t])), Outcome::Pass);
     }
 
     #[test]

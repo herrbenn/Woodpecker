@@ -215,7 +215,7 @@ impl Check for InactiveComputers {
         let mut total = 0usize;
         let mut affected = Vec::new();
         for (_, a) in ctx.accounts() {
-            if a.kind != AccountKind::Computer || !a.is_enabled() {
+            if a.kind != AccountKind::Computer || !a.is_enabled() || a.is_entra_sso() {
                 continue;
             }
             total += 1;
