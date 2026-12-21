@@ -1,0 +1,31 @@
+//! Small forest/domain facts for DOM-027..030 and PRIV-013. Only derived or
+//! whitelisted values; every field is `None` when not collected (old snapshot
+//! or unreadable).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MiscInfo {
+    /// msDS-ExpirePasswordsOnSmartCardOnlyAccounts on the domain head
+    /// (absent attribute = `Some(false)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smartcard_pwd_rotation: Option<bool>,
+    /// CN=Domain System Volume (SYSVOL share),CN=File Replication Service,CN=System
+    /// exists, i.e. SYSVOL is still replicated with NTFRS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sysvol_uses_frs: Option<bool>,
+    /// lDAPDisplayNames in the schema that start with "java" (RFC 2713).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java_schema: Option<Vec<String>>,
+    /// adminContextMenu values of DisplaySpecifiers that contain a UNC path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_specifier_menus: Option<Vec<DisplayMenu>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayMenu {
+    /// DN of the displaySpecifier object.
+    pub dn: String,
+    /// Raw adminContextMenu value: "<order>,<text>,<command>".
+    pub value: String,
+}

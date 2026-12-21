@@ -30,6 +30,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-009 | Kürzlich angelegte (< 30 Tage) privilegierte Konten |
 | PRIV-010 | Deaktivierte Konten in privilegierten Gruppen |
 | PRIV-012 | Gefährliche Berechtigungen nicht privilegierter Principals auf DNS-Zonen |
+| PRIV-013 | Admin-Kontextmenü (DisplaySpecifier) zeigt außerhalb von SYSVOL |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -81,6 +82,10 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-016 | Kennwörter privilegierter Konten liegen bereits auf einem RODC |
 | DOM-017 | RODC-Verweigerungsliste deckt privilegierte Konten nicht ab |
 | DOM-018 | krbtgt-Konto eines RODC privilegiert oder aktiviert |
+| DOM-027 | Kennwortrotation für Smartcard-Konten (msDS-ExpirePasswordsOnSmartCardOnlyAccounts) |
+| DOM-028 | SYSVOL-Replikation noch per NTFRS |
+| DOM-029 | Java-Schemaerweiterung (RFC 2713) |
+| DOM-030 | Berechtigungen für nicht auflösbare SIDs (Domäne, AdminSDHolder, GPOs) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

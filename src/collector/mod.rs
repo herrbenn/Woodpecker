@@ -2,6 +2,7 @@
 //! per-object queries are range retrieval for groups with >1500 members.
 
 pub mod dns;
+mod misc;
 pub mod parse;
 pub mod sysvol;
 
@@ -175,6 +176,8 @@ pub fn collect<D: Directory + ?Sized>(
     );
     progress("RODC-Kennwortreplikationsrichtlinien …");
     let rodcs = collect_rodcs(dir, domain_dn, &mut warnings);
+    progress("Smartcard-Rotation, SYSVOL-Replikation, Java-Schema, Anzeigespezifizierer …");
+    let misc = misc::collect_misc(dir, root, &mut warnings);
 
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
@@ -218,6 +221,7 @@ pub fn collect<D: Directory + ?Sized>(
         org_units,
         dns_zones,
         rodcs,
+        misc,
         warnings,
     })
 }

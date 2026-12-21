@@ -3,6 +3,7 @@
 
 pub mod bytes;
 pub mod flags;
+pub mod misc;
 pub mod pki;
 pub mod sd;
 pub mod sid;
@@ -63,6 +64,9 @@ pub struct Snapshot {
     /// RODC password replication policy; None = not read (older snapshot or search failed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rodcs: Option<Vec<Rodc>>,
+    /// Small facts for DOM-027..030, PRIV-013.
+    #[serde(default)]
+    pub misc: misc::MiscInfo,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -528,6 +532,7 @@ mod tests {
                 revealed: vec!["CN=C".into()],
                 krbtgt_dn: Some("CN=krbtgt_1".into()),
             }]),
+            misc: Default::default(),
             warnings: vec!["Testwarnung".into()],
         }
     }
