@@ -92,7 +92,8 @@ static GPO_004: CheckMeta = CheckMeta {
 /// Severity and wording if `value` of the option is unsafe.
 fn unsafe_option(name: &str, value: u32) -> Option<(Severity, &'static str)> {
     Some(match (name, value) {
-        ("LmCompatibilityLevel", 0..=2) => (Severity::High, "NTLMv1/LM-Antworten werden akzeptiert (Ebene < 3)"),
+        ("LmCompatibilityLevel", 0..=2) => (Severity::High, "LM- und NTLMv1-Antworten werden akzeptiert (Ebene < 3)"),
+        ("LmCompatibilityLevel", 3..=4) => (Severity::Medium, "NTLMv1 wird weiterhin akzeptiert (Ebene < 5)"),
         ("NoLMHash", 0) => (Severity::Medium, "LM-Hashes werden gespeichert"),
         ("RestrictAnonymous", 0) => (Severity::Medium, "anonyme Auflistung von Freigaben/Konten nicht eingeschränkt"),
         ("RestrictAnonymousSAM", 0) => (Severity::Medium, "anonyme Auflistung von SAM-Konten erlaubt"),
@@ -129,7 +130,7 @@ impl Check for UnsafeSecurityOptions {
             ));
         }
         if affected.is_empty() {
-            return Outcome::Pass;
+            return pass_unless_incomplete(s);
         }
         Outcome::Finding {
             severity,
@@ -159,7 +160,7 @@ static GPO_005: CheckMeta = CheckMeta {
 };
 
 /// True if the principal holds `right` in a default Windows setup.
-fn right_is_expected(right: &str, principal: &str) -> bool {
+fn right_is_expected(ctx: &Context<'_>, right: &str, principal: &str) -> bool {
     let strong = matches!(
         right,
         "SeDebugPrivilege" | "SeTcbPrivilege" | "SeTakeOwnershipPrivilege" | "SeEnableDelegationPrivilege"
@@ -169,8 +170,23 @@ fn right_is_expected(right: &str, principal: &str) -> bool {
         "S-1-5-32-544" | "S-1-5-18" | "S-1-5-9" => true,
         // Account/Server/Print/Backup Operators: default for logon, backup, driver rights only.
         "S-1-5-32-548" | "S-1-5-32-549" | "S-1-5-32-550" | "S-1-5-32-551" => !strong,
-        p => p.starts_with("S-1-5-21-") && (p.ends_with("-512") || p.ends_with("-519")),
+        // Only this domain's Domain Admins and the forest root's Enterprise Admins.
+        p => p.parse::<crate::model::Sid>().is_ok_and(|s| {
+            let root = ctx.snap.forest.root_domain_sid.as_ref().unwrap_or(&ctx.snap.domain.sid);
+            s == ctx.snap.domain.sid.with_rid(512) || s == root.with_rid(519)
+        }),
     }
+}
+
+/// "Passed" is only honest if every SYSVOL file could be read.
+fn pass_unless_incomplete(s: &crate::model::Sysvol) -> Outcome {
+    if s.unreadable > 0 {
+        return Outcome::NotApplicable(format!(
+            "{} Ordner/Dateien in SYSVOL nicht lesbar oder zu groß; Ergebnis wäre unvollständig.",
+            s.unreadable
+        ));
+    }
+    Outcome::Pass
 }
 
 impl Check for RiskyUserRights {
@@ -189,7 +205,7 @@ impl Check for RiskyUserRights {
                 continue;
             }
             let sev = if r.right.ends_with("LogonRight") { Severity::Medium } else { Severity::High };
-            for p in r.principals.iter().filter(|p| !right_is_expected(&r.right, p)) {
+            for p in r.principals.iter().filter(|p| !right_is_expected(ctx, &r.right, p)) {
                 let label = p
                     .parse::<crate::model::Sid>()
                     .ok()
@@ -208,7 +224,7 @@ impl Check for RiskyUserRights {
             }
         }
         if affected.is_empty() {
-            return Outcome::Pass;
+            return pass_unless_incomplete(s);
         }
         Outcome::Finding {
             severity,
@@ -400,6 +416,33 @@ mod tests {
             panic!("Fund erwartet")
         };
         assert_eq!((severity, affected.len()), (Severity::High, 2));
+    }
+
+    #[test]
+    fn lm_level_4_unreadable_and_foreign_domain_admins() {
+        use crate::model::{GroupPolicy, PrivilegeRight, SecuritySetting};
+        let t = Thresholds::default();
+        let mut snap = base();
+        snap.group_policy = Some(GroupPolicy { dc_ou_links: vec!["{A}".into()], ..Default::default() });
+        snap.sysvol = Some(Sysvol {
+            security_settings: vec![SecuritySetting { gpo: "{A}".into(), name: "LmCompatibilityLevel".into(), value: 4 }],
+            ..Default::default()
+        });
+        let Outcome::Finding { severity, .. } = UnsafeSecurityOptions.run(&Context::new(&snap, &t)) else { panic!("Fund erwartet") };
+        assert_eq!(severity, Severity::Medium);
+        // Domain Admins of ANOTHER domain must not count as expected.
+        let foreign_da = "S-1-5-21-9-9-9-512".to_owned();
+        let own_da = dom_sid().with_rid(512).to_string();
+        snap.sysvol = Some(Sysvol {
+            privilege_rights: vec![PrivilegeRight { gpo: "{A}".into(), right: "SeDebugPrivilege".into(), principals: vec![own_da, foreign_da] }],
+            ..Default::default()
+        });
+        let Outcome::Finding { affected, .. } = RiskyUserRights.run(&Context::new(&snap, &t)) else { panic!("Fund erwartet") };
+        assert_eq!(affected.len(), 1);
+        // Unreadable SYSVOL parts: no clean "passed".
+        snap.sysvol = Some(Sysvol { unreadable: 2, ..Default::default() });
+        assert!(matches!(UnsafeSecurityOptions.run(&Context::new(&snap, &t)), Outcome::NotApplicable(_)));
+        assert!(matches!(RiskyUserRights.run(&Context::new(&snap, &t)), Outcome::NotApplicable(_)));
     }
 
     #[test]

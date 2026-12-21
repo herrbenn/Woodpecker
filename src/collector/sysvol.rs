@@ -116,7 +116,11 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             }
             let content = match entry.metadata() {
                 Ok(m) if m.len() <= MAX_FILE_BYTES => fs::read(&path),
-                Ok(_) => continue,
+                // Too big to read counts as unreadable so checks do not report "passed".
+                Ok(_) => {
+                    out.unreadable += 1;
+                    continue;
+                }
                 Err(e) => Err(e),
             };
             let Ok(bytes) = content else {
