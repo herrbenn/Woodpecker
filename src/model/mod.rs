@@ -141,6 +141,45 @@ pub struct Sysvol {
     /// Scripts with patterns that typically carry a plaintext password.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub script_hints: Vec<ScriptHint>,
+    // ---- GPO-013..GPO-018: whitelisted settings per GPO (GptTmpl.inf, audit.csv, GPP) ----
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpo_settings: Vec<GpoSettings>,
+    // ---- end GPO-013..GPO-018 ----
+}
+
+/// Whitelisted, non-secret settings of one GPO folder in SYSVOL.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct GpoSettings {
+    /// GPO folder name, e.g. {31B2F340-016D-11D2-945F-00C04FB984F9}
+    pub gpo: String,
+    /// GptTmpl.inf [Event Audit]: (AuditLogonEvents, 0..3; bit 1 = success, bit 2 = failure).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_audit: Vec<(String, u32)>,
+    /// audit.csv: (subcategory GUID in braces, setting value 0..3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advanced_audit: Vec<(String, u32)>,
+    /// GptTmpl.inf [Registry Values], whitelisted keys only: (lower-case key path, "type,value").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry: Vec<(String, String)>,
+    /// GptTmpl.inf [Privilege Rights], watched rights only: (right, principals without leading *).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub privileges: Vec<(String, Vec<String>)>,
+    /// Members added to local groups (restricted groups, GPP Groups.xml).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_adds: Vec<GroupAdd>,
+    /// GPP FolderOptions.xml: lower-case extensions re-associated with Notepad.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notepad_extensions: Vec<String>,
+}
+
+/// Principals a GPO adds to a (local) group. Names/SIDs only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupAdd {
+    /// SID (without *) or name of the group.
+    pub group: String,
+    pub members: Vec<String>,
+    /// "GptTmpl.inf" or "Groups.xml"
+    pub source: String,
 }
 
 /// A script in SYSVOL that looks like it contains a password. Only the kind

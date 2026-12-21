@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use super::sysvol_policy::{self, POLICY_FILES};
 use crate::model::{GppPassword, ScriptHint, Sysvol};
 
 /// GPP files that can carry a cpassword attribute.
@@ -34,7 +35,12 @@ pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
     let policies = domain_root.join("Policies");
     walk(&policies, &mut out, |out, path, name, bytes| {
         let text = String::from_utf8_lossy(bytes);
-        if GPP_FILES.contains(&name) {
+        if POLICY_FILES.contains(&name) {
+            sysvol_policy::policy_file(out, &rel(&policies, path), name, bytes);
+        } else if GPP_FILES.contains(&name) {
+            if name == "groups.xml" {
+                sysvol_policy::groups_xml(out, &rel(&policies, path), &text);
+            }
             gpp_file(out, &policies, path, &text);
         } else {
             script_file(out, domain_root, path, &text);
@@ -42,7 +48,7 @@ pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
     })?;
     // scripts may be missing (no logon scripts); that is not an error.
     let _ = walk(&domain_root.join("scripts"), &mut out, |out, path, name, bytes| {
-        if !GPP_FILES.contains(&name) {
+        if !GPP_FILES.contains(&name) && !POLICY_FILES.contains(&name) {
             script_file(out, domain_root, path, &String::from_utf8_lossy(bytes));
         }
     });
@@ -78,7 +84,7 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             }
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let is_script = name.rsplit_once('.').is_some_and(|(_, ext)| SCRIPT_EXTENSIONS.contains(&ext));
-            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || is_script) {
+            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || POLICY_FILES.contains(&name.as_str()) || is_script) {
                 continue;
             }
             let content = match entry.metadata() {
