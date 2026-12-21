@@ -1,6 +1,7 @@
 //! Collects everything once into a [`Snapshot`]. Only bulk queries; the only
 //! per-object queries are range retrieval for groups with >1500 members.
 
+pub mod dns;
 pub mod parse;
 pub mod sysvol;
 
@@ -156,6 +157,17 @@ pub fn collect<D: Directory + ?Sized>(
     progress("Gruppenrichtlinienobjekte und Verknüpfungen …");
     let group_policy = collect_gpos(dir, domain_dn, &mut warnings);
 
+    progress("DNS-Zonen …");
+    let dns_zones = dns::collect(
+        dir,
+        &[
+            format!("DC=DomainDnsZones,{domain_dn}"),
+            format!("DC=ForestDnsZones,{}", root.root_domain_nc),
+            format!("CN=MicrosoftDNS,{system_dn}"),
+        ],
+        &mut warnings,
+    );
+
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -195,6 +207,7 @@ pub fn collect<D: Directory + ?Sized>(
         pki,
         sysvol: None,
         group_policy,
+        dns_zones,
         warnings,
     })
 }

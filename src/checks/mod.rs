@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod acl;
 pub mod context;
 pub mod delegation;
+pub mod dns;
 pub mod domain;
 pub mod gpo;
 pub mod hardening;
@@ -236,6 +237,10 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),
+        Box::new(dns::InsecureUpdateCoreZones),
+        Box::new(dns::InsecureUpdateOtherZones),
+        Box::new(dns::ZoneCreateChild),
+        Box::new(dns::ZoneRights),
     ]
 }
 

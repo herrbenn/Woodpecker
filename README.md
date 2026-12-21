@@ -26,6 +26,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-006 | Ungewöhnliche primäre Gruppe (versteckte Mitgliedschaft, getarnte DCs) |
 | PRIV-007 | Kennwort privilegierter gMSA für nicht privilegierte Principals abrufbar |
 | PRIV-008 | Eingebautes Administratorkonto wird regelmäßig verwendet |
+| PRIV-012 | Gefährliche Berechtigungen nicht privilegierter Principals auf DNS-Zonen |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -55,6 +56,9 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | DOM-010 | Letzte AD-Sicherung (dSASignature) |
 | DOM-011 | Domain Controller mit veraltetem Computerkennwort |
+| DOM-024 | Nicht sichere dynamische DNS-Updates auf Domänen-/_msdcs-Zone |
+| DOM-025 | Nicht sichere dynamische DNS-Updates auf weiteren Zonen |
+| DOM-026 | Authenticated Users dürfen Einträge in DNS-Zonen anlegen |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

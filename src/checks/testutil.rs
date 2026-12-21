@@ -147,6 +147,7 @@ pub fn base() -> Snapshot {
         pki: None,
         sysvol: None,
         group_policy: None,
+        dns_zones: None,
         warnings: vec![],
     }
 }
