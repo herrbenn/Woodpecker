@@ -23,6 +23,7 @@ const WATCHED_RIGHTS: &[&str] = &[
     "semanagevolumeprivilege",
     "seinteractivelogonright",
     "seremoteinteractivelogonright",
+    "setrustedcredmanaccessprivilege",
 ];
 
 /// UTF-16 (with BOM, as written by the security editor) or UTF-8.

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Bytes;
+use super::{Bytes, Sid};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MiscInfo {
@@ -34,6 +34,9 @@ pub struct MiscInfo {
     /// DC host names with their resolved addresses (empty = not resolvable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dc_addresses: Option<Vec<(String, Vec<std::net::IpAddr>)>>,
+    /// (DN, creator SID) of computers with mS-DS-CreatorSID, i.e. joined by a non-admin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_computers: Option<Vec<(String, Sid)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

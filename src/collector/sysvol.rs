@@ -43,6 +43,9 @@ const SECURITY_VALUES: &[(&str, &str)] = &[
     ("machine\\system\\currentcontrolset\\services\\ntds\\parameters\\ldapserverintegrity", "LdapServerIntegrity"),
     ("machine\\system\\currentcontrolset\\services\\netlogon\\parameters\\fullsecurechannelprotection", "FullSecureChannelProtection"),
     ("machine\\system\\currentcontrolset\\services\\netlogon\\parameters\\requiresignorseal", "RequireSignOrSeal"),
+    ("machine\\system\\currentcontrolset\\control\\lsa\\limitblankpassworduse", "LimitBlankPasswordUse"),
+    ("machine\\software\\microsoft\\windows nt\\currentversion\\setup\\recoveryconsole\\securitylevel", "RecoveryConsoleAutoLogon"),
+    ("machine\\system\\currentcontrolset\\services\\ldap\\ldapclientintegrity", "LdapClientIntegrity"),
 ];
 
 /// GPP files that can carry a cpassword attribute.

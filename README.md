@@ -60,6 +60,8 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-017 | SID-History-Überwachungsgruppe (<NetBIOS>$$$) vorhanden |
 | HYG-018 | dNSHostName passt nicht zum Computerkonto |
 | HYG-019 | UPN-Präfix gleicht dem Anmeldenamen eines anderen Kontos |
+| HYG-020 | sIDHistory aus unbekannten Domänen |
+| HYG-021 | Computerkonten von nicht privilegierten Benutzern aufgenommen |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -95,11 +97,14 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-033 | Vertrauensstellung zu einer NT4-Domäne (Downlevel) |
 | DOM-034 | Schema-Klassen erlauben beliebige Unterobjekte unter Computern/Benutzern |
 | DOM-035 | Domain-Controller-Adressen ohne passendes Subnetz |
+| DOM-036 | Keine Kennwortrichtlinie mit 20 Zeichen für Dienstkonten |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
 | ACL-004 | Gefährliche Rechte auf privilegierten Gruppen, Konten, DCs |
 | ACL-005 | Besitzer privilegierter Objekte |
+| ACL-006 | Breite Gruppen haben Änderungsrechte auf Organisationseinheiten |
+| ACL-007 | Gefährliche erweiterte Rechte (Tombstones, SID-History, Kennwortablauf) |
 | PKI-001 | ESC1: Vorlage mit frei wählbarem Antragsteller + Client-Authentifizierung |
 | PKI-002 | ESC2: Vorlage für beliebige Zwecke (Any Purpose / ohne EKU) |
 | PKI-003 | ESC3: Registrierungs-Agent-Vorlage |
@@ -129,6 +134,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-016 | GPO fügt Jeder/Authentifizierte Benutzer/Domänen-Benutzer zu lokalen Gruppen hinzu |
 | GPO-017 | GPO vergibt gefährliche Benutzerrechte an breite Gruppen |
 | GPO-018 | Skript-Dateiendungen werden nicht im Editor geöffnet (GPP Ordneroptionen) |
+| GPO-019 | SeTrustedCredManAccessPrivilege per Gruppenrichtlinie vergeben |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.

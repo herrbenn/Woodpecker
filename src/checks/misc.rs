@@ -209,6 +209,11 @@ impl Check for UnresolvedSidAces {
                 }
             }
         }
+        for ou in snap.org_units.iter().flat_map(|o| &o.ous) {
+            if let Some(b) = &ou.security_descriptor {
+                targets.push((ou.dn.clone(), b));
+            }
+        }
         if targets.is_empty() {
             return Outcome::NotApplicable("Security Descriptors nicht erfasst.".into());
         }
@@ -226,7 +231,7 @@ impl Check for UnresolvedSidAces {
             severity: Severity::Low,
             summary: format!(
                 "{} SIDs ohne zugehöriges Konto oder Gruppe haben Berechtigungen auf {} geprüften Objekten \
-                 (Domäne, AdminSDHolder, GPOs; OUs werden nicht geprüft).",
+                 (Domäne, AdminSDHolder, GPOs, OUs).",
                 by_sid.len(),
                 targets.len()
             ),

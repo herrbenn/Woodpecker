@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod acl;
 pub mod consistency;
 pub mod context;
+pub mod delegated;
 pub mod delegation;
 pub mod dns;
 pub mod domain;
@@ -303,6 +304,12 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(identity::AdminWithMail),
         Box::new(exposure::BadSuccessor),
         Box::new(exposure::DcWithoutSubnet),
+        Box::new(delegated::BroadOuRights),
+        Box::new(delegated::DangerousExtendedRights),
+        Box::new(delegated::NoServicePasswordPolicy),
+        Box::new(delegated::UnknownSidHistory),
+        Box::new(delegated::ComputersJoinedByUsers),
+        Box::new(gpo_policy::CredManTrustedCaller),
     ]
 }
 

@@ -5,7 +5,7 @@ use super::base_entry;
 use crate::error::{AdqError, Result};
 use crate::ldap::rootdse::RootDse;
 use crate::ldap::{Directory, Scope, SearchRequest};
-use crate::model::Bytes;
+use crate::model::{Bytes, Sid};
 use crate::model::misc::{DisplayMenu, MiscInfo};
 
 /// Each part fails on its own: a problem becomes a warning and the field stays `None`.
@@ -22,7 +22,9 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let container_classes = part(warnings, "Schema-Klassen", container_classes(dir, &root.schema_nc));
     let dmsa_class_guid = part(warnings, "dMSA-Schemaklasse", dmsa_class_guid(dir, &root.schema_nc));
     let subnets = part(warnings, "Subnetze", subnets(dir, &root.config_nc));
+    let joined_computers = part(warnings, "mS-DS-CreatorSID", joined_computers(dir, domain_dn));
     MiscInfo {
+        joined_computers,
         smartcard_pwd_rotation,
         sysvol_uses_frs,
         java_schema,
@@ -95,6 +97,18 @@ fn subnets<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Vec<St
         }
     }
     Ok(names)
+}
+
+fn joined_computers<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<Vec<(String, Sid)>> {
+    let filter = "(&(objectCategory=computer)(mS-DS-CreatorSID=*))";
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, filter, &["mS-DS-CreatorSID"]);
+    let mut out = Vec::new();
+    for e in dir.search(&req)? {
+        if let Some(sid) = e.first_bytes("mS-DS-CreatorSID").and_then(|b| Sid::from_bytes(b).ok()) {
+            out.push((e.dn.clone(), sid));
+        }
+    }
+    Ok(out)
 }
 
 /// shortcut: all locales are read (CN=409 alone would miss other languages); upgrade to a

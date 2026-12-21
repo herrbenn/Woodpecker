@@ -102,6 +102,9 @@ fn unsafe_option(name: &str, value: u32) -> Option<(Severity, &'static str)> {
         ("LdapServerIntegrity", 0..=1) => (Severity::Medium, "LDAP-Signierung nicht erforderlich"),
         ("FullSecureChannelProtection", 0) => (Severity::High, "Zerologon-Erzwingung (sicherer Kanal) deaktiviert"),
         ("RequireSignOrSeal", 0) => (Severity::Medium, "Netlogon-Kanal muss nicht signiert/versiegelt sein"),
+        ("LimitBlankPasswordUse", 0) => (Severity::Medium, "leere Kennwörter auch für Netzwerkanmeldungen nutzbar"),
+        ("RecoveryConsoleAutoLogon", 1) => (Severity::Medium, "Wiederherstellungskonsole meldet ohne Kennwort als Administrator an"),
+        ("LdapClientIntegrity", 0) => (Severity::Medium, "LDAP-Client signiert nicht"),
         _ => return None,
     })
 }

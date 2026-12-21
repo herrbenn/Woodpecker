@@ -321,6 +321,49 @@ impl Check for BroadPrivileges {
     }
 }
 
+// ---------------------------------------------------------------- GPO-019
+
+pub struct CredManTrustedCaller;
+
+static GPO_019: CheckMeta = CheckMeta {
+    id: "GPO-019",
+    title: "Zugriff auf die Anmeldeinformationsverwaltung als vertrauenswürdiger Aufrufer vergeben",
+    category: Category::GroupPolicy,
+    rationale: "SeTrustedCredManAccessPrivilege erlaubt, gespeicherte Anmeldeinformationen anderer \
+                Benutzer auszulesen. Windows vergibt es standardmäßig niemandem.",
+    recommendation: "Die Rechtezuweisung in der GPO leeren.",
+    references: &["https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/access-credential-manager-as-a-trusted-caller"],
+};
+
+impl Check for CredManTrustedCaller {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_019
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let gpos = match applied(ctx) {
+            Ok(g) => g,
+            Err(o) => return o,
+        };
+        let mut affected = Vec::new();
+        for g in &gpos {
+            for (right, who) in &g.privileges {
+                if right.eq_ignore_ascii_case("setrustedcredmanaccessprivilege") && !who.is_empty() {
+                    affected.push(AffectedObject::new(label(ctx, &g.gpo), String::new(), who.join(", ")));
+                }
+            }
+        }
+        if affected.is_empty() {
+            return super::gpo::pass_unless_incomplete(ctx);
+        }
+        Outcome::Finding {
+            severity: Severity::High,
+            summary: format!("{} GPOs vergeben SeTrustedCredManAccessPrivilege.", affected.len()),
+            affected,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- GPO-018
 
 pub struct ScriptExtensions;
