@@ -1,6 +1,7 @@
 //! Collects everything once into a [`Snapshot`]. Only bulk queries; the only
 //! per-object queries are range retrieval for groups with >1500 members.
 
+pub mod dns;
 pub mod parse;
 pub mod sysvol;
 
@@ -159,6 +160,16 @@ pub fn collect<D: Directory + ?Sized>(
 
     progress("Standardcontainer und Organisationseinheiten …");
     let org_units = collect_org_units(dir, domain_dn, &dom, &mut warnings);
+    progress("DNS-Zonen …");
+    let dns_zones = dns::collect(
+        dir,
+        &[
+            format!("DC=DomainDnsZones,{domain_dn}"),
+            format!("DC=ForestDnsZones,{}", root.root_domain_nc),
+            format!("CN=MicrosoftDNS,{system_dn}"),
+        ],
+        &mut warnings,
+    );
 
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
@@ -200,6 +211,7 @@ pub fn collect<D: Directory + ?Sized>(
         sysvol: None,
         group_policy,
         org_units,
+        dns_zones,
         warnings,
     })
 }

@@ -56,6 +56,9 @@ pub struct Snapshot {
     /// Default containers and OUs; None = not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub org_units: Option<OrgUnits>,
+    /// DNS zones (dnsZone objects of the AD-integrated partitions); None = not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_zones: Option<DnsZones>,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -127,6 +130,25 @@ pub struct OrgUnit {
     /// Deny-delete ACE for Everyone present ("protect from accidental
     /// deletion"). None = security descriptor not readable.
     pub protected: Option<bool>,
+}
+
+/// dnsZone objects from DomainDnsZones, ForestDnsZones and the legacy
+/// CN=MicrosoftDNS,CN=System container.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct DnsZones {
+    pub zones: Vec<DnsZone>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DnsZone {
+    /// cn, e.g. "corp.example" or "_msdcs.corp.example"
+    pub name: String,
+    pub dn: String,
+    /// DSPROPERTY_ZONE_ALLOW_UPDATE: 0 = none, 1 = nonsecure and secure, 2 = secure only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_update: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_descriptor: Option<Bytes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -473,6 +495,7 @@ mod tests {
             sysvol: None,
             group_policy: None,
             org_units: None,
+            dns_zones: None,
             warnings: vec!["Testwarnung".into()],
         }
     }

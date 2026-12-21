@@ -130,6 +130,8 @@ pub enum Target {
     Computer,
     /// groupPolicyContainer: any write lets the trustee run code where it applies.
     Gpo,
+    /// dnsZone: write/create/delete lets the trustee redirect names (e.g. DC names).
+    DnsZone,
 }
 
 impl Target {
@@ -153,6 +155,13 @@ pub fn dangerous_rights(ace: &Ace, t: Target) -> Vec<&'static str> {
     }
     if m & r::WRITE_OWNER != 0 {
         out.push("WriteOwner");
+    }
+    if t == Target::DnsZone {
+        for (bit, name) in [(r::CREATE_CHILD, "CreateChild"), (r::DELETE_CHILD, "DeleteChild"), (r::DELETE, "Delete")] {
+            if m & bit != 0 {
+                out.push(name);
+            }
+        }
     }
     let write = m & (r::WRITE_PROP | r::GENERIC_WRITE) != 0;
     let ext = m & r::CONTROL_ACCESS != 0;
@@ -181,6 +190,7 @@ pub fn dangerous_rights(ace: &Ace, t: Target) -> Vec<&'static str> {
                     guids::GP_LINK if t == Target::DomainRoot => Some("WriteProperty gPLink"),
                     // e.g. gPCFileSysPath (redirects the policy to another share).
                     _ if t == Target::Gpo => Some("WriteProperty (GPO-Attribut)"),
+                    _ if t == Target::DnsZone => Some("WriteProperty (Zonenattribut)"),
                     _ => None,
                 };
                 out.extend(attr);
@@ -306,7 +316,13 @@ pub(super) fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut s
             if p.is_tier0(sid) || Some(sid) == t.sid {
                 continue;
             }
-            let rights = dangerous_rights(ace, t.kind);
+            // Authenticated Users/Everyone creating DNS records is the default and
+            // reported by DOM-026, not here.
+            let rights = if t.kind == Target::DnsZone && (*sid == wk::authenticated_users() || *sid == wk::everyone()) {
+                dangerous_rights(&Ace { mask: ace.mask & !r::CREATE_CHILD, ..ace.clone() }, t.kind)
+            } else {
+                dangerous_rights(ace, t.kind)
+            };
             if rights.is_empty() {
                 continue;
             }

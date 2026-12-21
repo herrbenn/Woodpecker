@@ -29,6 +29,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-008 | Eingebautes Administratorkonto wird regelmäßig verwendet |
 | PRIV-009 | Kürzlich angelegte (< 30 Tage) privilegierte Konten |
 | PRIV-010 | Deaktivierte Konten in privilegierten Gruppen |
+| PRIV-012 | Gefährliche Berechtigungen nicht privilegierter Principals auf DNS-Zonen |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -73,6 +74,9 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-021 | Inaktive Domain Controller |
 | DOM-022 | Nur ein Domain Controller |
 | DOM-023 | Inkonsistente Domain-Controller-Objekte |
+| DOM-024 | Nicht sichere dynamische DNS-Updates auf Domänen-/_msdcs-Zone |
+| DOM-025 | Nicht sichere dynamische DNS-Updates auf weiteren Zonen |
+| DOM-026 | Authenticated Users dürfen Einträge in DNS-Zonen anlegen |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
