@@ -114,6 +114,12 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-010 | UNC Hardened Paths für SYSVOL/NETLOGON abgeschwächt |
 | GPO-011 | Microsoft Defender Antivirus per Gruppenrichtlinie deaktiviert |
 | GPO-012 | Unsichere Gastanmeldungen (SMB) per Gruppenrichtlinie erlaubt |
+| GPO-013 | Erwartete Überwachungsrichtlinie auf Domain Controllern fehlt |
+| GPO-014 | Domain Controller lehnen Kennwortänderungen von Computerkonten ab |
+| GPO-015 | Auflistung von Netzwerksitzungen (NetSessionEnum) nicht eingeschränkt |
+| GPO-016 | GPO fügt Jeder/Authentifizierte Benutzer/Domänen-Benutzer zu lokalen Gruppen hinzu |
+| GPO-017 | GPO vergibt gefährliche Benutzerrechte an breite Gruppen |
+| GPO-018 | Skript-Dateiendungen werden nicht im Editor geöffnet (GPP Ordneroptionen) |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.
