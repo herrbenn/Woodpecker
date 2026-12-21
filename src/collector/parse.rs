@@ -7,7 +7,7 @@ use crate::model::pki::{CertAuthority, CertTemplate, OidGroupLink};
 use crate::model::time::{filetime_to_unix, parse_generalized_time};
 use crate::model::{
     Account, AccountKind, AdInterval, Bytes, FineGrainedPolicy, ForeignPrincipal, Gpo, Group,
-    PasswordPolicy, ReplMeta, Sid, Trust,
+    PasswordPolicy, ReplMeta, Rodc, Sid, Trust,
 };
 
 pub const ACCOUNT_FILTER: &str =
@@ -383,6 +383,43 @@ pub fn parse_pso(e: &RawEntry) -> Result<FineGrainedPolicy> {
     })
 }
 
+/// RODC computer objects (userAccountControl bit PARTIAL_SECRETS_ACCOUNT = 67108864).
+pub const RODC_FILTER: &str =
+    "(&(objectCategory=computer)(userAccountControl:1.2.840.113556.1.4.803:=67108864))";
+pub const ATTR_REVEALED_USERS: &str = "msDS-RevealedUsers";
+pub const RODC_ATTRS: &[&str] = &[
+    "sAMAccountName",
+    "msDS-RevealOnDemandGroup",
+    "msDS-NeverRevealGroup",
+    ATTR_REVEALED_USERS,
+    "msDS-KrbTgtLink",
+];
+
+/// DN of a DN-Binary value "B:<chars>:<hex>:<DN>"; a value without the "B:"
+/// prefix is taken as a plain DN. None if the DN part is missing.
+pub fn dn_binary_dn(v: &str) -> Option<&str> {
+    if !v.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("B:")) {
+        return Some(v);
+    }
+    v.splitn(4, ':').nth(3)
+}
+
+pub fn parse_rodc(e: &RawEntry) -> Result<Rodc> {
+    Ok(Rodc {
+        dn: e.dn.clone(),
+        sam: req_str(e, "sAMAccountName")?,
+        reveal_on_demand: e.strs("msDS-RevealOnDemandGroup")?,
+        never_reveal: e.strs("msDS-NeverRevealGroup")?,
+        revealed: e
+            .strs(ATTR_REVEALED_USERS)?
+            .iter()
+            .filter_map(|v| dn_binary_dn(v))
+            .map(str::to_owned)
+            .collect(),
+        krbtgt_dn: opt_str(e, "msDS-KrbTgtLink")?,
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
@@ -441,6 +478,41 @@ mod tests {
     use super::fixtures::*;
     use super::*;
     use crate::model::flags::uac;
+
+    #[test]
+    fn dn_binary_dn_variants() {
+        assert_eq!(dn_binary_dn("B:8:00000001:CN=a,DC=x"), Some("CN=a,DC=x"));
+        assert_eq!(dn_binary_dn("CN=plain,DC=x"), Some("CN=plain,DC=x"));
+        assert_eq!(dn_binary_dn("B:8:00000001:CN=a:b,DC=x"), Some("CN=a:b,DC=x"));
+        assert_eq!(dn_binary_dn("B:8"), None);
+    }
+
+    #[test]
+    fn parse_rodc_full_and_minimal() {
+        let dn = "CN=krbtgt_12345,CN=Users,DC=corp,DC=example";
+        let e = computer("RODC01", 1105, uac::PARTIAL_SECRETS_ACCOUNT)
+            .with("msDS-RevealOnDemandGroup", &["CN=Allowed RODC Password Replication Group,CN=Users,DC=corp,DC=example"])
+            .with("msDS-NeverRevealGroup", &["CN=a", "CN=b"])
+            .with("msDS-RevealedUsers", &["B:8:00000001:CN=alice,CN=Users,DC=corp,DC=example"])
+            .with("msDS-KrbTgtLink", &[dn]);
+        let r = parse_rodc(&e).unwrap();
+        assert_eq!(r.sam, "RODC01$");
+        assert_eq!(r.reveal_on_demand.len(), 1);
+        assert_eq!(r.never_reveal.len(), 2);
+        assert_eq!(r.revealed, vec!["CN=alice,CN=Users,DC=corp,DC=example"]);
+        assert_eq!(r.krbtgt_dn.as_deref(), Some(dn));
+
+        let min = RawEntry::new("CN=R2,DC=x").with("sAMAccountName", &["R2$"]);
+        let r = parse_rodc(&min).unwrap();
+        assert!(r.reveal_on_demand.is_empty() && r.never_reveal.is_empty() && r.revealed.is_empty());
+        assert_eq!(r.krbtgt_dn, None);
+        assert!(parse_rodc(&RawEntry::new("CN=R3,DC=x")).is_err());
+    }
+
+    #[test]
+    fn rodc_filter_matches_uac_flag() {
+        assert!(RODC_FILTER.contains(&uac::PARTIAL_SECRETS_ACCOUNT.to_string()));
+    }
 
     #[test]
     fn gp_link_parsing() {

@@ -77,6 +77,10 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-024 | Nicht sichere dynamische DNS-Updates auf Domänen-/_msdcs-Zone |
 | DOM-025 | Nicht sichere dynamische DNS-Updates auf weiteren Zonen |
 | DOM-026 | Authenticated Users dürfen Einträge in DNS-Zonen anlegen |
+| DOM-015 | RODC darf Kennwörter privilegierter Konten zwischenspeichern |
+| DOM-016 | Kennwörter privilegierter Konten liegen bereits auf einem RODC |
+| DOM-017 | RODC-Verweigerungsliste deckt privilegierte Konten nicht ab |
+| DOM-018 | krbtgt-Konto eines RODC privilegiert oder aktiviert |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

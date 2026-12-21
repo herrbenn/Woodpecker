@@ -18,7 +18,7 @@ use crate::model::sid::well_known::{
     RID_ENTERPRISE_ADMINS, RID_GROUP_POLICY_CREATOR_OWNERS, RID_SCHEMA_ADMINS,
 };
 use crate::model::{
-    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, OrgUnit, OrgUnits, SNAPSHOT_FORMAT_VERSION, Sid,
+    Account, Bytes, DomainInfo, ForestInfo, Group, GroupPolicy, OrgUnit, OrgUnits, Rodc, SNAPSHOT_FORMAT_VERSION, Sid,
     Snapshot,
     pki::{CaCert, Pki},
     sd::SecurityDescriptor,
@@ -173,6 +173,8 @@ pub fn collect<D: Directory + ?Sized>(
         ],
         &mut warnings,
     );
+    progress("RODC-Kennwortreplikationsrichtlinien …");
+    let rodcs = collect_rodcs(dir, domain_dn, &mut warnings);
 
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
@@ -215,6 +217,7 @@ pub fn collect<D: Directory + ?Sized>(
         group_policy,
         org_units,
         dns_zones,
+        rodcs,
         warnings,
     })
 }
@@ -618,6 +621,43 @@ fn collect_gpos<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str, warnings: &
     Some(gp)
 }
 
+/// Password replication policy of all RODCs. Unreadable → warning and None;
+/// no RODC (or no search result) → empty list.
+/// shortcut: msDS-RevealOnDemandGroup/NeverRevealGroup without range retrieval,
+/// lists over 1500 entries are unrealistic; upgrade if one shows up.
+fn collect_rodcs<D: Directory + ?Sized>(
+    dir: &mut D,
+    domain_dn: &str,
+    warnings: &mut Vec<String>,
+) -> Option<Vec<Rodc>> {
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, parse::RODC_FILTER, parse::RODC_ATTRS);
+    let entries = match dir.search(&req) {
+        Ok(v) => v,
+        Err(AdqError::NoSuchObject(_)) => return Some(Vec::new()),
+        Err(e) => {
+            warnings.push(format!("RODC-Kennwortreplikation nicht lesbar: {e}"));
+            return None;
+        }
+    };
+    let mut out = Vec::new();
+    for mut e in entries {
+        let ranged = match e.take_ranged(parse::ATTR_REVEALED_USERS) {
+            Ok(Some(first)) => complete_range(dir, &e.dn, parse::ATTR_REVEALED_USERS, first)
+                .map(|all| e.set(parse::ATTR_REVEALED_USERS, all)),
+            Ok(None) => Ok(()),
+            Err(err) => Err(err),
+        };
+        if let Err(err) = ranged {
+            warnings.push(format!("RODC {}: msDS-RevealedUsers unvollständig: {err}", e.dn));
+        }
+        match parse::parse_rodc(&e) {
+            Ok(r) => out.push(r),
+            Err(err) => warnings.push(format!("RODC übersprungen: {err}")),
+        }
+    }
+    Some(out)
+}
+
 /// One-level search with owner + DACL; a missing container is an empty list.
 fn onelevel_with_sd<D: Directory + ?Sized>(
     dir: &mut D,
@@ -810,6 +850,48 @@ mod tests {
             .requests
             .iter()
             .any(|r| r.base == big_dn && r.attrs == vec!["member;range=1500-*"]));
+    }
+
+    #[test]
+    fn rodcs_collected_with_range_retrieval() {
+        let mut d = base_fake();
+        let rodc_dn = "CN=RODC01,CN=Computers,DC=corp,DC=example";
+        d.add(
+            "DC=corp,DC=example",
+            Scope::Subtree,
+            Some(parse::RODC_FILTER),
+            vec![computer("RODC01", 1105, uac::PARTIAL_SECRETS_ACCOUNT)
+                .with("msDS-RevealedUsers;range=0-1499", &["B:8:00000001:CN=a,DC=corp,DC=example"])],
+        );
+        d.add(
+            rodc_dn,
+            Scope::Base,
+            None,
+            vec![RawEntry::new(rodc_dn)
+                .with("msDS-RevealedUsers;range=1500-*", &["B:8:00000001:CN=b,DC=corp,DC=example"])],
+        );
+        d.add("DC=corp,DC=example", Scope::Subtree, None, vec![]);
+        let snap = collect(&mut d, &root(), meta(), &mut |_| {}).unwrap();
+        let r = &snap.rodcs.unwrap()[0];
+        assert_eq!(r.revealed, vec!["CN=a,DC=corp,DC=example", "CN=b,DC=corp,DC=example"]);
+    }
+
+    #[test]
+    fn no_rodc_search_result_gives_empty_list() {
+        let mut d = base_fake();
+        d.add("DC=corp,DC=example", Scope::Subtree, None, vec![]);
+        let snap = collect(&mut d, &root(), meta(), &mut |_| {}).unwrap();
+        assert_eq!(snap.rodcs, Some(vec![]));
+        assert!(!snap.warnings.iter().any(|w| w.contains("RODC")));
+    }
+
+    #[test]
+    fn denied_rodc_search_becomes_warning() {
+        let mut d = FakeDirectory::default();
+        d.denied.push("dc=corp,dc=example".into());
+        let mut w = Vec::new();
+        assert_eq!(collect_rodcs(&mut d, "DC=corp,DC=example", &mut w), None);
+        assert!(w[0].starts_with("RODC-Kennwortreplikation nicht lesbar"));
     }
 
     #[test]

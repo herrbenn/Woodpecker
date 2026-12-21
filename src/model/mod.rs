@@ -60,6 +60,9 @@ pub struct Snapshot {
     /// DNS zones (dnsZone objects of the AD-integrated partitions); None = not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_zones: Option<DnsZones>,
+    /// RODC password replication policy; None = not read (older snapshot or search failed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rodcs: Option<Vec<Rodc>>,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -419,6 +422,26 @@ pub struct FineGrainedPolicy {
     pub applies_to: Vec<String>,
 }
 
+/// Password replication policy of one RODC (msDS-* attributes of its computer object).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Rodc {
+    pub dn: String,
+    /// sAMAccountName, e.g. "RODC01$".
+    pub sam: String,
+    /// msDS-RevealOnDemandGroup: principals whose password may be cached (allow list).
+    #[serde(default)]
+    pub reveal_on_demand: Vec<String>,
+    /// msDS-NeverRevealGroup: deny list (wins over the allow list).
+    #[serde(default)]
+    pub never_reveal: Vec<String>,
+    /// msDS-RevealedUsers, DNs only: accounts whose secrets are already on the RODC.
+    #[serde(default)]
+    pub revealed: Vec<String>,
+    /// msDS-KrbTgtLink: DN of this RODC's krbtgt_NNNNN account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub krbtgt_dn: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,6 +520,14 @@ mod tests {
             group_policy: None,
             org_units: None,
             dns_zones: None,
+            rodcs: Some(vec![Rodc {
+                dn: "CN=RODC01,OU=Domain Controllers,DC=corp,DC=example".into(),
+                sam: "RODC01$".into(),
+                reveal_on_demand: vec!["CN=A".into()],
+                never_reveal: vec!["CN=B".into()],
+                revealed: vec!["CN=C".into()],
+                krbtgt_dn: Some("CN=krbtgt_1".into()),
+            }]),
             warnings: vec!["Testwarnung".into()],
         }
     }
@@ -511,6 +542,15 @@ mod tests {
         assert!(back.accounts[0].is_domain_controller());
         assert!(!back.accounts[0].is_rodc());
         assert!(back.accounts[0].is_enabled());
+    }
+
+    #[test]
+    fn snapshot_without_rodcs_key_loads() {
+        let mut s = sample_snapshot();
+        s.rodcs = None;
+        let v = serde_json::to_value(&s).unwrap();
+        assert!(v.get("rodcs").is_none());
+        assert_eq!(serde_json::from_value::<Snapshot>(v).unwrap().rodcs, None);
     }
 
     #[test]

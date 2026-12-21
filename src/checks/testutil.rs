@@ -149,6 +149,7 @@ pub fn base() -> Snapshot {
         group_policy: None,
         org_units: None,
         dns_zones: None,
+        rodcs: None,
         warnings: vec![],
     }
 }
