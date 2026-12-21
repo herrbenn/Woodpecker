@@ -218,6 +218,7 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(domain::Trusts),
         Box::new(hardening::PreWindows2000Access),
         Box::new(hardening::AnonymousLdap),
+        Box::new(hardening::DsHeuristicsMisc),
         Box::new(hardening::LastBackup),
         Box::new(hardening::StaleDcPassword),
         Box::new(hardening::AdminSdExMask),

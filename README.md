@@ -62,6 +62,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-013 | Neue Computer/Benutzer landen in den Standardcontainern (redircmp/redirusr nicht ausgeführt) |
 | DOM-014 | Organisationseinheiten ohne Schutz vor versehentlichem Löschen |
 | DOM-012 | Operator-Gruppen vom AdminSDHolder-Schutz ausgenommen (dSHeuristics, 16. Zeichen) |
+| DOM-019 | Weitere gefährliche dSHeuristics-Einstellungen (NSPI, UPN/SPN-Prüfung, CVE-2021-42291, List-Object) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
