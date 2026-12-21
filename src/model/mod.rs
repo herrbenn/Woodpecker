@@ -141,6 +141,36 @@ pub struct Sysvol {
     /// Scripts with patterns that typically carry a plaintext password.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub script_hints: Vec<ScriptHint>,
+    // --- Registry.pol (GPO-006..GPO-012) ---
+    /// Number of Policies\{GUID}\Machine\Registry.pol files that were parsed
+    /// (0 = not read, e.g. older snapshot: absence checks must not fire).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pol_files: u32,
+    /// Whitelisted Registry.pol settings (see collector::sysvol); key/value lower-case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub policy_settings: Vec<PolicySetting>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// One whitelisted registry value from a GPO's Machine\Registry.pol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicySetting {
+    /// GPO folder name, e.g. {31B2F340-016D-11D2-945F-00C04FB984F9}
+    pub gpo: String,
+    /// Registry key below HKLM, lower-case.
+    pub key: String,
+    /// Value name, lower-case.
+    pub value: String,
+    pub data: PolData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum PolData {
+    Dword(u32),
+    Text(String),
 }
 
 /// A script in SYSVOL that looks like it contains a password. Only the kind

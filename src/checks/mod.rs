@@ -10,6 +10,7 @@ pub mod context;
 pub mod delegation;
 pub mod domain;
 pub mod gpo;
+pub mod gpo_pol;
 pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
@@ -236,6 +237,13 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),
+        Box::new(gpo_pol::LlmnrNotDisabled),
+        Box::new(gpo_pol::WsusHttp),
+        Box::new(gpo_pol::PowerShellLogging),
+        Box::new(gpo_pol::KerberosArmoring),
+        Box::new(gpo_pol::HardenedPaths),
+        Box::new(gpo_pol::DefenderDisabled),
+        Box::new(gpo_pol::InsecureGuestLogons),
     ]
 }
 
