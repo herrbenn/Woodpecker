@@ -245,6 +245,10 @@ impl<'a> Context<'a> {
         self.snap.groups.get(idx)
     }
 
+    pub fn group_index_by_dn(&self, dn: &str) -> Option<usize> {
+        self.group_by_dn.get(&dn.to_ascii_lowercase()).copied()
+    }
+
     pub fn account_index_by_dn(&self, dn: &str) -> Option<usize> {
         self.account_by_dn.get(&dn.to_ascii_lowercase()).copied()
     }
@@ -356,6 +360,16 @@ impl<'a> Context<'a> {
 mod tests {
     use super::super::testutil::*;
     use super::*;
+
+    #[test]
+    fn group_index_by_dn_case_insensitive() {
+        let snap = base();
+        let t = Thresholds::default();
+        let ctx = Context::new(&snap, &t);
+        let dn = snap.groups[0].dn.to_uppercase();
+        assert_eq!(ctx.group_index_by_dn(&dn), Some(0));
+        assert_eq!(ctx.group_index_by_dn("CN=none"), None);
+    }
 
     #[test]
     fn recursive_membership_with_nesting_primary_group_and_cycle() {

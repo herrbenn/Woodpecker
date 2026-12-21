@@ -15,6 +15,7 @@ pub mod hygiene;
 pub mod kerberos;
 pub mod pki;
 pub mod privileged;
+pub mod rodc;
 #[cfg(test)]
 pub(crate) mod testutil;
 
@@ -236,6 +237,10 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),
+        Box::new(rodc::RodcRevealTier0),
+        Box::new(rodc::RodcRevealedTier0),
+        Box::new(rodc::RodcNeverRevealCoverage),
+        Box::new(rodc::RodcKrbtgtAccount),
     ]
 }
 
