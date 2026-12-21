@@ -25,6 +25,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-005 | Alter des krbtgt-Kennworts (inkl. RODC-krbtgt) |
 | PRIV-006 | Ungewöhnliche primäre Gruppe (versteckte Mitgliedschaft, getarnte DCs) |
 | PRIV-007 | Kennwort privilegierter gMSA für nicht privilegierte Principals abrufbar |
+| PRIV-011 | Zu viele aktive Konten in privilegierten Gruppen (Schwellwerte konfigurierbar) |
 | PRIV-008 | Eingebautes Administratorkonto wird regelmäßig verwendet |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
@@ -32,6 +33,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | KRB-004 | Uneingeschränkte Delegation (außer DCs) |
 | KRB-005 | Eingeschränkte Delegation / Protocol Transition |
 | KRB-006 | Ressourcenbasierte eingeschränkte Delegation (RBCD) |
+| KRB-008 | Delegation auf krbtgt (msDS-AllowedToDelegateTo enthält krbtgt/…) |
 | KRB-007 | Nur DES/RC4, USE_DES_KEY_ONLY |
 | HYG-001 | Konten mit PASSWD_NOTREQD |
 | HYG-002 | Umkehrbare Kennwortverschlüsselung |
@@ -51,6 +53,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-005 | AD-Papierkorb |
 | DOM-006 | LAPS-Abdeckung (Legacy + Windows LAPS) |
 | DOM-007 | Vertrauensstellungen |
+| DOM-020 | TGT-Delegation über Forest-/externe Trusts aktiviert |
 | DOM-008 | Prä-Windows 2000 kompatibler Zugriff (Everyone/Anonym/Authenticated Users) |
 | DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | DOM-010 | Letzte AD-Sicherung (dSASignature) |

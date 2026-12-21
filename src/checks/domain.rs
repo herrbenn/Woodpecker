@@ -472,6 +472,113 @@ impl Check for Trusts {
     }
 }
 
+// ---------------------------------------------------------------- DOM-020
+
+pub struct TrustTgtDelegation;
+
+static DOM_020: CheckMeta = CheckMeta {
+    id: "DOM-020",
+    title: "TGT-Delegation über Vertrauensstellungen aktiviert",
+    category: Category::DomainConfiguration,
+    rationale: "Ist TGT-Delegation über einen Forest-/externen Trust aktiviert, erhalten Server \
+                mit uneingeschränkter Delegation in der vertrauenden Domäne die TGTs von \
+                Benutzern der Partnerdomäne. Wer einen solchen Server kontrolliert, kann diese \
+                Identitäten – bei erzwungener Anmeldung (Coercion) auch Domain Controller der \
+                Partnerseite – übernehmen. Microsoft deaktiviert TGT-Delegation über Trusts \
+                standardmäßig (seit KB4490425).",
+    recommendation: "TGT-Delegation auf dem Trust wieder deaktivieren (netdom trust <Domäne> \
+                     /domain:<Partner> /EnableTgtDelegation:No) und uneingeschränkte Delegation \
+                     auf Servern vermeiden. Nur bei zwingendem Bedarf und nach Risikoabwägung \
+                     aktiviert lassen.",
+    references: &[REF_TRUSTS],
+};
+
+impl Check for TrustTgtDelegation {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_020
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let mut severity = Severity::Info;
+        let mut affected = Vec::new();
+        for t in &ctx.snap.trusts {
+            if t.direction == trust_direction::DISABLED
+                || t.attributes & ta::WITHIN_FOREST != 0
+                || t.trust_type == trust_type::MIT
+                || t.attributes & ta::CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION == 0
+            {
+                continue;
+            }
+            // Partner users reach our servers (outbound = we trust them): their TGTs land here.
+            let we_trust = t.direction & trust_direction::OUTBOUND != 0;
+            let sev = if we_trust { Severity::High } else { Severity::Medium };
+            severity = severity.min(sev);
+            let mut detail = if we_trust {
+                "TGT-Delegation aktiv; Partner-Benutzer können hier TGTs hinterlegen (ausgehend)".to_owned()
+            } else {
+                "TGT-Delegation aktiv; nur eingehender Trust".to_owned()
+            };
+            if t.attributes & ta::CROSS_ORGANIZATION_NO_TGT_DELEGATION != 0 {
+                detail.push_str("; widersprüchlich: NO_TGT_DELEGATION ebenfalls gesetzt");
+            }
+            affected.push(AffectedObject::new(t.partner.clone(), String::new(), detail));
+        }
+        if affected.is_empty() {
+            return Outcome::Pass;
+        }
+        Outcome::Finding {
+            severity,
+            summary: format!("{} Vertrauensstellungen mit aktivierter TGT-Delegation.", affected.len()),
+            affected,
+        }
+    }
+}
+
+#[cfg(test)]
+mod dom020_tests {
+    use super::super::testutil::*;
+    use super::*;
+    use crate::config::Thresholds;
+
+    fn trust(direction: u32, attributes: u32, trust_type: u32) -> Trust {
+        Trust {
+            partner: "partner.example".into(),
+            flat_name: None,
+            direction,
+            trust_type,
+            attributes,
+            sid: None,
+            when_created: None,
+        }
+    }
+
+    fn run(trusts: Vec<Trust>) -> Outcome {
+        let mut snap = base();
+        snap.trusts = trusts;
+        let t = Thresholds::default();
+        TrustTgtDelegation.run(&Context::new(&snap, &t))
+    }
+
+    #[test]
+    fn tgt_delegation() {
+        let on = ta::FOREST_TRANSITIVE | ta::CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION;
+        assert_eq!(run(vec![]), Outcome::Pass);
+        assert_eq!(run(vec![trust(trust_direction::BIDIRECTIONAL, ta::FOREST_TRANSITIVE, trust_type::UPLEVEL)]), Outcome::Pass);
+        let Outcome::Finding { severity, .. } = run(vec![trust(trust_direction::OUTBOUND, on, trust_type::UPLEVEL)]) else { panic!() };
+        assert_eq!(severity, Severity::High);
+        let Outcome::Finding { severity, .. } = run(vec![trust(trust_direction::INBOUND, on, trust_type::UPLEVEL)]) else { panic!() };
+        assert_eq!(severity, Severity::Medium);
+    }
+
+    #[test]
+    fn ignores_internal_mit_disabled() {
+        let on = ta::CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION;
+        assert_eq!(run(vec![trust(trust_direction::BIDIRECTIONAL, on | ta::WITHIN_FOREST, trust_type::UPLEVEL)]), Outcome::Pass);
+        assert_eq!(run(vec![trust(trust_direction::BIDIRECTIONAL, on, trust_type::MIT)]), Outcome::Pass);
+        assert_eq!(run(vec![trust(trust_direction::DISABLED, on, trust_type::UPLEVEL)]), Outcome::Pass);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;

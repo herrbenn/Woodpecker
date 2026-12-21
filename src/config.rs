@@ -27,6 +27,10 @@ pub struct Thresholds {
     pub krbtgt_password_max_age_days: u32,
     /// Max. age of the last AD backup (dSASignature).
     pub backup_max_age_days: u32,
+    /// PRIV-011: active privileged accounts above which the check reports Medium.
+    pub privileged_accounts_warn: u32,
+    /// PRIV-011: active privileged accounts above which the check reports High.
+    pub privileged_accounts_high: u32,
 }
 
 impl Default for Thresholds {
@@ -37,6 +41,8 @@ impl Default for Thresholds {
             privileged_password_max_age_days: 365,
             krbtgt_password_max_age_days: 180,
             backup_max_age_days: 7,
+            privileged_accounts_warn: 50,
+            privileged_accounts_high: 100,
         }
     }
 }
