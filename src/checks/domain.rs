@@ -609,15 +609,18 @@ impl Check for TrustTgtDelegation {
             {
                 continue;
             }
-            // Partner users reach our servers (outbound = we trust them): their TGTs land here.
-            let we_trust = t.direction & trust_direction::OUTBOUND != 0;
-            let sev = if we_trust { Severity::High } else { Severity::Medium };
+            // Inbound = the partner trusts us: our users and DCs authenticate there and
+            // their TGTs can be captured on partner servers with unconstrained delegation.
+            let inbound = t.direction & trust_direction::INBOUND != 0;
+            let outbound = t.direction & trust_direction::OUTBOUND != 0;
+            let sev = if inbound { Severity::High } else { Severity::Medium };
             severity = severity.min(sev);
-            let mut detail = if we_trust {
-                "TGT-Delegation aktiv; Partner-Benutzer können hier TGTs hinterlegen (ausgehend)".to_owned()
-            } else {
-                "TGT-Delegation aktiv; nur eingehender Trust".to_owned()
-            };
+            let mut detail = match (inbound, outbound) {
+                (true, true) => "TGT-Delegation aktiv; TGTs eigener Benutzer/DCs und der Partner-Benutzer können delegiert werden",
+                (true, false) => "TGT-Delegation aktiv; TGTs eigener Benutzer und DCs können auf Partner-Server gelangen (eingehend)",
+                _ => "TGT-Delegation aktiv; TGTs von Partner-Benutzern können hier hinterlegt werden (ausgehend)",
+            }
+            .to_owned();
             if t.attributes & ta::CROSS_ORGANIZATION_NO_TGT_DELEGATION != 0 {
                 detail.push_str("; widersprüchlich: NO_TGT_DELEGATION ebenfalls gesetzt");
             }
@@ -664,9 +667,9 @@ mod dom020_tests {
         let on = ta::FOREST_TRANSITIVE | ta::CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION;
         assert_eq!(run(vec![]), Outcome::Pass);
         assert_eq!(run(vec![trust(trust_direction::BIDIRECTIONAL, ta::FOREST_TRANSITIVE, trust_type::UPLEVEL)]), Outcome::Pass);
-        let Outcome::Finding { severity, .. } = run(vec![trust(trust_direction::OUTBOUND, on, trust_type::UPLEVEL)]) else { panic!() };
-        assert_eq!(severity, Severity::High);
         let Outcome::Finding { severity, .. } = run(vec![trust(trust_direction::INBOUND, on, trust_type::UPLEVEL)]) else { panic!() };
+        assert_eq!(severity, Severity::High);
+        let Outcome::Finding { severity, .. } = run(vec![trust(trust_direction::OUTBOUND, on, trust_type::UPLEVEL)]) else { panic!() };
         assert_eq!(severity, Severity::Medium);
     }
 

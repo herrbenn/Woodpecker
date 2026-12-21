@@ -22,8 +22,8 @@ const DC_INACTIVE_DAYS: i64 = 45;
 
 /// Entra-ID-Kerberos-Platzhalter (RODC-Objekt AzureADKerberos), kein echter DC.
 fn is_entra_fake_dc(a: &Account) -> bool {
-    let s = a.sam.to_ascii_lowercase();
-    s.starts_with("azureadkerberos") || s.starts_with("krbtgt_azuread")
+    // Exactly this object in its RODC shape; a name alone must not hide a DC.
+    a.sam.eq_ignore_ascii_case("AzureADKerberos$") && a.is_rodc() && !a.has_flag(uac::SERVER_TRUST_ACCOUNT)
 }
 
 fn real_dcs<'a>(ctx: &'a Context<'_>) -> impl Iterator<Item = &'a Account> {
@@ -370,7 +370,7 @@ impl Check for InconsistentDcObjects {
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         let ou_suffix = format!(",ou=domain controllers,{}", ctx.snap.domain.dn.to_ascii_lowercase());
         let mut affected = Vec::new();
-        for a in real_dcs(ctx) {
+        for a in ctx.snap.accounts.iter().filter(|a| a.is_domain_controller()) {
             let mut problems = Vec::new();
             let server = a.has_flag(uac::SERVER_TRUST_ACCOUNT);
             let partial = a.has_flag(uac::PARTIAL_SECRETS_ACCOUNT);
@@ -506,9 +506,14 @@ mod tests {
         d2.last_logon_timestamp = Some(days_ago(100));
         let mut fake = dc("AzureADKerberos", 1002);
         fake.sam = "AzureADKerberos$".into();
+        fake.uac = uac::PARTIAL_SECRETS_ACCOUNT | uac::WORKSTATION_TRUST_ACCOUNT;
         fake.last_logon_timestamp = Some(days_ago(400));
         snap.accounts.extend([d2, fake]);
         assert_eq!(run(&TooFewDcs, &snap), Outcome::Pass);
+        // A full DC that only borrows the name is not exempt.
+        let mut impostor = dc("AzureADKerberos01", 1003);
+        impostor.last_logon_timestamp = Some(days_ago(400));
+        assert!(!is_entra_fake_dc(&impostor));
         let Outcome::Finding { affected, .. } = run(&InactiveDcs, &snap) else { panic!("Befund erwartet") };
         assert_eq!(affected.len(), 1);
         assert_eq!(affected[0].name, "DC2$");

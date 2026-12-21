@@ -312,6 +312,14 @@ static KRB_008: CheckMeta = CheckMeta {
     references: &[REF_DELEGATION],
 };
 
+/// True if a delegation target is the ticket granting service under any of its names.
+fn targets_krbtgt(spn: &str, krbtgt_spns: &[&str]) -> bool {
+    let low = spn.to_ascii_lowercase();
+    let class = low.split('/').next().unwrap_or_default();
+    let kadmin = low.strip_prefix("kadmin/changepw").is_some_and(|r| r.is_empty() || r.starts_with(['/', '@']));
+    class == "krbtgt" || class.starts_with("krbtgt_") || kadmin || krbtgt_spns.iter().any(|k| k.eq_ignore_ascii_case(spn))
+}
+
 impl Check for KrbtgtDelegation {
     fn meta(&self) -> &'static CheckMeta {
         &KRB_008
@@ -319,13 +327,19 @@ impl Check for KrbtgtDelegation {
 
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         // shortcut: matches the service class "krbtgt" only, not other aliases of the KDC, upgrade if such a variant is known.
+        // SPNs of krbtgt itself and of the RODC krbtgt_<n> accounts.
+        let krbtgt_spns: Vec<&str> = ctx
+            .accounts()
+            .filter(|(_, a)| a.rid() == Some(502) || a.sam.to_ascii_lowercase().starts_with("krbtgt_"))
+            .flat_map(|(_, a)| a.spns.iter().map(String::as_str))
+            .collect();
         let affected: Vec<_> = ctx
             .accounts()
             .filter_map(|(_, a)| {
                 let hits: Vec<&str> = a
                     .allowed_to_delegate_to
                     .iter()
-                    .filter(|s| s.split('/').next().is_some_and(|c| c.eq_ignore_ascii_case("krbtgt")))
+                    .filter(|s| targets_krbtgt(s, &krbtgt_spns))
                     .map(String::as_str)
                     .collect();
                 (!hits.is_empty()).then(|| {
@@ -486,5 +500,20 @@ mod tests {
         des.uac |= uac::USE_DES_KEY_ONLY;
         snap.accounts.push(des);
         assert_eq!(sev(run(&WeakEncryptionTypes, &snap)).0, Severity::High);
+    }
+}
+
+#[cfg(test)]
+mod krbtgt_target_tests {
+    use super::targets_krbtgt;
+
+    #[test]
+    fn krbtgt_aliases_are_matched() {
+        for spn in ["krbtgt/CORP", "KRBTGT_1234/x", "kadmin/changepw", "Kadmin/ChangePW@CORP", "alias/dc"] {
+            assert!(targets_krbtgt(spn, &["alias/dc"]), "{spn}");
+        }
+        for spn in ["cifs/krbtgt", "kadmin/changepwx", "ldap/dc01"] {
+            assert!(!targets_krbtgt(spn, &[]), "{spn}");
+        }
     }
 }
