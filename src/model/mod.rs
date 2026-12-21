@@ -7,6 +7,7 @@ pub mod pki;
 pub mod sd;
 pub mod sid;
 pub mod time;
+pub mod x509;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write as _};

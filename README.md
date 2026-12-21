@@ -90,6 +90,9 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PKI-006 | ESC9: Anmelde-Vorlage ohne Sicherheitserweiterung |
 | PKI-007 | ESC15 (EKUwu): Schema-v1-Vorlage mit frei wählbarem Antragsteller |
 | PKI-008 | ESC13: Ausstellungsrichtlinie einer Vorlage ist mit einer AD-Gruppe verknüpft |
+| PKI-009 | CA-Zertifikat mit zu kurzem RSA-Schlüssel (<2048 Bit; Root <3072 Bit mit Laufzeit nach 2030) |
+| PKI-010 | CA-Zertifikat mit schwachem Signatur-Hash (MD2/MD4/MD5/SHA-0/SHA-1) |
+| PKI-011 | CA-Zertifikat mit schwachem RSA-Exponenten (<65537) oder DSA-Schlüssel |
 | GPO-001 | Kennwörter in Gruppenrichtlinien-Einstellungen (GPP cpassword, MS14-025) |
 | GPO-002 | Änderungsrechte auf GPOs, die für Domäne oder Domain Controller gelten |
 | GPO-003 | Mögliche Klartext-Kennwörter in Skripten auf SYSVOL/NETLOGON |
