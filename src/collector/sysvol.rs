@@ -114,11 +114,10 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             };
             let path = entry.path();
             if ft.is_dir() {
-                if depth < MAX_DEPTH {
-                    match fs::read_dir(&path) {
-                        Ok(rd) => stack.push((rd, depth + 1)),
-                        Err(_) => out.unreadable += 1,
-                    }
+                // Deeper folders are not scanned, so the result is incomplete.
+                match fs::read_dir(&path) {
+                    Ok(rd) if depth < MAX_DEPTH => stack.push((rd, depth + 1)),
+                    _ => out.unreadable += 1,
                 }
                 continue;
             }

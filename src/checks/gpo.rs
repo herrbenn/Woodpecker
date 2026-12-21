@@ -46,7 +46,7 @@ impl Check for ScriptPasswords {
             return Outcome::NotApplicable("SYSVOL nicht geprüft (nicht erreichbar oder älterer Snapshot).".into());
         };
         if s.script_hints.is_empty() {
-            return Outcome::Pass;
+            return pass_unless_incomplete(ctx);
         }
         let affected = s
             .script_hints
@@ -130,7 +130,7 @@ impl Check for UnsafeSecurityOptions {
             ));
         }
         if affected.is_empty() {
-            return pass_unless_incomplete(s);
+            return pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity,
@@ -179,8 +179,10 @@ fn right_is_expected(ctx: &Context<'_>, right: &str, principal: &str) -> bool {
 }
 
 /// "Passed" is only honest if every SYSVOL file could be read.
-fn pass_unless_incomplete(s: &crate::model::Sysvol) -> Outcome {
-    if s.unreadable > 0 {
+pub(super) fn pass_unless_incomplete(ctx: &Context<'_>) -> Outcome {
+    if let Some(s) = &ctx.snap.sysvol
+        && s.unreadable > 0
+    {
         return Outcome::NotApplicable(format!(
             "{} Ordner/Dateien in SYSVOL nicht lesbar oder zu groß; Ergebnis wäre unvollständig.",
             s.unreadable
@@ -224,7 +226,7 @@ impl Check for RiskyUserRights {
             }
         }
         if affected.is_empty() {
-            return pass_unless_incomplete(s);
+            return pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity,
@@ -317,11 +319,7 @@ impl Check for GppPasswords {
             return Outcome::NotApplicable("SYSVOL nicht geprüft (nicht erreichbar oder älterer Snapshot).".into());
         };
         if s.gpp_passwords.is_empty() {
-            return if s.unreadable > 0 && s.files_scanned == 0 {
-                Outcome::NotApplicable(format!("{} Ordner/Dateien in SYSVOL nicht lesbar.", s.unreadable))
-            } else {
-                Outcome::Pass
-            };
+            return pass_unless_incomplete(ctx);
         }
         let affected = s
             .gpp_passwords

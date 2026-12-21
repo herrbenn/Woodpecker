@@ -107,7 +107,7 @@ impl Check for DcAuditPolicy {
             .map(|(guid, name, _)| AffectedObject::new(*name, *guid, "Erfolgsüberwachung nicht aktiviert"))
             .collect();
         if affected.is_empty() {
-            return Outcome::Pass;
+            return super::gpo::pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity: Severity::Medium,
@@ -155,7 +155,7 @@ impl Check for RefusePasswordChange {
             .map(|g| AffectedObject::new(label(ctx, &g.gpo), g.gpo.clone(), "RefusePasswordChange=1"))
             .collect();
         if affected.is_empty() {
-            return Outcome::Pass;
+            return super::gpo::pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity: Severity::High,
@@ -195,7 +195,7 @@ impl Check for NetSessionHardening {
             Err(o) => return o,
         };
         if gpos.iter().any(|g| g.registry.iter().any(|(k, _)| k == SESSION_KEY)) {
-            return Outcome::Pass;
+            return super::gpo::pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity: Severity::Low,
@@ -259,7 +259,7 @@ impl Check for BroadGroupMembers {
             }
         }
         if affected.is_empty() {
-            return Outcome::Pass;
+            return super::gpo::pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity: worst,
@@ -311,7 +311,7 @@ impl Check for BroadPrivileges {
             }
         }
         if affected.is_empty() {
-            return Outcome::Pass;
+            return super::gpo::pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity: worst,
@@ -357,7 +357,7 @@ impl Check for ScriptExtensions {
             .filter(|e| !gpos.iter().any(|g| g.notepad_extensions.iter().any(|x| x == e)))
             .collect();
         if missing.is_empty() {
-            return Outcome::Pass;
+            return super::gpo::pass_unless_incomplete(ctx);
         }
         Outcome::Finding {
             severity: Severity::Low,

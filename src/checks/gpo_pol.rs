@@ -76,7 +76,7 @@ fn absence(ctx: &Context<'_>, key: &str, value: &str, ok: impl Fn(u32) -> bool, 
         Err(o) => return o,
     };
     if settings.iter().any(|p| is(p, key, value) && dword(p).is_some_and(&ok)) {
-        return Outcome::Pass;
+        return super::gpo::pass_unless_incomplete(ctx);
     }
     Outcome::Finding {
         severity,
@@ -96,7 +96,7 @@ fn presence(ctx: &Context<'_>, hit: impl Fn(&PolicySetting) -> Option<String>, s
         .filter_map(|p| hit(p).map(|d| AffectedObject::new(label(ctx, &p.gpo), p.gpo.clone(), d)))
         .collect();
     if affected.is_empty() {
-        return Outcome::Pass;
+        return super::gpo::pass_unless_incomplete(ctx);
     }
     Outcome::Finding { severity, summary: summary(affected.len()), affected }
 }
