@@ -50,6 +50,10 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-011 | Smartcard-pflichtige Konten mit altem Kennwort-Hash |
 | HYG-013 | Aktivierte Benutzer mit nie geändertem Initialkennwort (pwdLastSet = 0, älter als 30 Tage) |
 | HYG-012 | Entra-SSO-Konto AZUREADSSOACC$ mit Kennwort älter als 30 Tage |
+| HYG-014 | Computerkonten ohne Kennwortwechsel (>45 / >90 Tage) |
+| HYG-015 | Replikationskonflikt-Objekte (CNF) und Duplikate |
+| HYG-016 | Konten ohne AES-Kerberos-Schlüssel |
+| HYG-017 | SID-History-Überwachungsgruppe (<NetBIOS>$$$) vorhanden |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -66,6 +70,9 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-014 | Organisationseinheiten ohne Schutz vor versehentlichem Löschen |
 | DOM-012 | Operator-Gruppen vom AdminSDHolder-Schutz ausgenommen (dSHeuristics, 16. Zeichen) |
 | DOM-019 | Weitere gefährliche dSHeuristics-Einstellungen (NSPI, UPN/SPN-Prüfung, CVE-2021-42291, List-Object) |
+| DOM-021 | Inaktive Domain Controller |
+| DOM-022 | Nur ein Domain Controller |
+| DOM-023 | Inkonsistente Domain-Controller-Objekte |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

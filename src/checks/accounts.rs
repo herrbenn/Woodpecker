@@ -112,7 +112,7 @@ fn last_activity(a: &Account) -> Option<i64> {
 }
 
 /// Some(detail) if the account is inactive.
-fn inactive_detail(ctx: &Context<'_>, a: &Account, limit: i64) -> Option<String> {
+pub(super) fn inactive_detail(ctx: &Context<'_>, a: &Account, limit: i64) -> Option<String> {
     match last_activity(a) {
         Some(t) => {
             let d = ctx.age_days(t);
@@ -129,7 +129,7 @@ fn inactive_detail(ctx: &Context<'_>, a: &Account, limit: i64) -> Option<String>
     }
 }
 
-fn inactive_limit(ctx: &Context<'_>) -> i64 {
+pub(super) fn inactive_limit(ctx: &Context<'_>) -> i64 {
     i64::from(ctx.thresholds.inactive_days) + i64::from(ctx.thresholds.replication_slack_days)
 }
 
