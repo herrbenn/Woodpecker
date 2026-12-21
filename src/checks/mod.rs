@@ -6,6 +6,7 @@
 
 pub mod accounts;
 pub mod acl;
+pub mod consistency;
 pub mod context;
 pub mod delegation;
 pub mod domain;
@@ -236,6 +237,13 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),
+        Box::new(consistency::StaleComputerPassword),
+        Box::new(consistency::ConflictObjects),
+        Box::new(consistency::NoAesKeys),
+        Box::new(consistency::SidHistoryAuditGroup),
+        Box::new(consistency::InactiveDcs),
+        Box::new(consistency::TooFewDcs),
+        Box::new(consistency::InconsistentDcObjects),
     ]
 }
 
