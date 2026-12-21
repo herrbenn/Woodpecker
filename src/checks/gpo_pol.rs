@@ -1,6 +1,7 @@
 //! GPO checks on Machine\Registry.pol of GPOs linked to the domain root or
 //! OU=Domain Controllers (GPO-006..GPO-012). Reads only `Sysvol::policy_settings`.
 
+use crate::collector::sysvol::SCRIPT_HOSTS;
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
 use crate::model::{PolData, PolicySetting};
 
@@ -407,17 +408,31 @@ impl Check for AsrRules {
             .filter(|(guid, _)| !active.contains(guid))
             .map(|(guid, name)| AffectedObject::new((*name).to_owned(), String::new(), *guid))
             .collect();
-        if affected.is_empty() {
-            return Outcome::Pass;
-        }
-        match super::gpo::pass_unless_incomplete(ctx) {
-            Outcome::Pass => Outcome::Finding {
-                severity: Severity::Low,
-                summary: format!("{} wichtige ASR-Regeln sind in keiner GPO aktiv.", affected.len()),
-                affected,
-            },
-            incomplete => incomplete,
-        }
+        missing_anywhere(ctx, affected, "wichtige ASR-Regeln sind in keiner GPO aktiv.")
+    }
+}
+
+/// Low finding if something is set in no GPO at all, unless SYSVOL was read incompletely.
+fn missing_anywhere(ctx: &Context<'_>, affected: Vec<AffectedObject>, summary: &str) -> Outcome {
+    if affected.is_empty() {
+        return Outcome::Pass;
+    }
+    match super::gpo::pass_unless_incomplete(ctx) {
+        Outcome::Pass => Outcome::Finding {
+            severity: Severity::Low,
+            summary: format!("{} {summary}", affected.len()),
+            affected,
+        },
+        incomplete => incomplete,
+    }
+}
+
+/// Settings of every GPO: clients sit in OUs whose links are not collected.
+fn client_settings<'a>(ctx: &'a Context<'_>) -> Result<&'a [PolicySetting], Outcome> {
+    linked(ctx)?;
+    match &ctx.snap.sysvol {
+        Some(s) if s.client_policies => Ok(&s.policy_settings),
+        _ => Err(Outcome::NotApplicable("Einstellungen nicht erfasst (älterer Snapshot).".into())),
     }
 }
 
@@ -454,6 +469,124 @@ impl Check for WsusUserProxy {
             Severity::High,
             |n| format!("{n} GPOs erlauben den Benutzerproxy bei WSUS über HTTP."),
         )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-023
+
+const K_FW: &str = r"software\policies\microsoft\windowsfirewall\firewallrules";
+
+pub struct ScriptHostFirewall;
+
+static GPO_023: CheckMeta = CheckMeta {
+    id: "GPO-023",
+    title: "Skript-Programme dürfen ungehindert ins Internet",
+    category: Category::GroupPolicy,
+    rationale: "Schadskripte laden ihren Code oft über wscript, mshta oder cscript nach. Eine \
+                ausgehende Firewall-Regel unterbricht das. Geprüft werden alle GPOs, auch unverknüpfte.",
+    recommendation: "Per GPO ausgehende Blockierregeln für diese Programme anlegen, mindestens für \
+                     Adressen außerhalb des internen Netzes. Vorher Anmeldeskripte testen.",
+    references: &["https://learn.microsoft.com/de-de/windows/security/operating-system-security/network-security/windows-firewall/"],
+};
+
+impl Check for ScriptHostFirewall {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_023
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let settings = match client_settings(ctx) {
+            Ok(s) => s,
+            Err(o) => return o,
+        };
+        let affected = SCRIPT_HOSTS
+            .iter()
+            .filter(|h| !settings.iter().any(|p| is(p, K_FW, h)))
+            .map(|h| AffectedObject::new((*h).to_owned(), String::new(), "keine aktive ausgehende Blockierregel"))
+            .collect();
+        missing_anywhere(ctx, affected, "Skript-Programme werden von keiner GPO-Firewallregel blockiert.")
+    }
+}
+
+// ---------------------------------------------------------------- GPO-024
+
+const K_TS: &str = r"software\policies\microsoft\windows nt\terminal services";
+
+pub struct RemoteDesktopLimits;
+
+static GPO_024: CheckMeta = CheckMeta {
+    id: "GPO-024",
+    title: "Remotedesktop ohne Zeitlimits oder mit Druckerumleitung",
+    category: Category::GroupPolicy,
+    rationale: "Getrennte und untätige Sitzungen bleiben sonst unbegrenzt bestehen; ein Angreifer mit \
+                Adminrechten auf dem Server kann sie übernehmen oder Anmeldedaten auslesen. Geprüft \
+                werden die Computereinstellungen aller GPOs, auch unverknüpfter.",
+    recommendation: "GPO: Computerkonfiguration > Administrative Vorlagen > Windows-Komponenten > \
+                     Remotedesktopdienste: Limits für getrennte und Leerlaufsitzungen setzen und die \
+                     Druckerumleitung deaktivieren, wo sie nicht gebraucht wird.",
+    references: &["https://learn.microsoft.com/de-de/windows/client-management/mdm/policy-csp-admx-terminalserver"],
+};
+
+impl Check for RemoteDesktopLimits {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_024
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let settings = match client_settings(ctx) {
+            Ok(s) => s,
+            Err(o) => return o,
+        };
+        // Time limits: 0 = never.
+        let affected = [
+            ("maxdisconnectiontime", "Zeitlimit für getrennte Sitzungen"),
+            ("maxidletime", "Zeitlimit für Leerlaufsitzungen"),
+            ("fdisablecpm", "Druckerumleitung deaktiviert"),
+        ]
+        .iter()
+        .filter(|(v, _)| !settings.iter().any(|p| is(p, K_TS, v) && dword(p).is_some_and(|n| n > 0)))
+        .map(|(_, name)| AffectedObject::new((*name).to_owned(), String::new(), "in keiner GPO gesetzt"))
+        .collect();
+        missing_anywhere(ctx, affected, "empfohlene Remotedesktop-Einstellungen fehlen.")
+    }
+}
+
+// ---------------------------------------------------------------- GPO-025
+
+const K_KRB: &str = r"software\microsoft\windows\currentversion\policies\system\kerberos\parameters";
+
+pub struct ClientArmoring;
+
+static GPO_025: CheckMeta = CheckMeta {
+    id: "GPO-025",
+    title: "Kerberos-Armoring (FAST) auf den Clients nicht aktiviert",
+    category: Category::GroupPolicy,
+    rationale: "Armoring schützt die Kerberos-Vorauthentifizierung vor Offline-Angriffen, wirkt aber \
+                nur, wenn DCs (GPO-009) und Clients es unterstützen. Geprüft werden alle GPOs, auch \
+                unverknüpfte.",
+    recommendation: "GPO: Computerkonfiguration > Administrative Vorlagen > System > Kerberos > \
+                     „Kerberos-Clientunterstützung für Ansprüche, Verbundauthentifizierung und \
+                     Kerberos-Schutz“ aktivieren.",
+    references: &[REF_ARMOR],
+};
+
+impl Check for ClientArmoring {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_025
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        // 5 = Windows Server 2012
+        if ctx.snap.domain.functional_level.is_some_and(|l| l < 5) {
+            return Outcome::NotApplicable("Domänenfunktionsebene unter Windows Server 2012.".into());
+        }
+        let settings = match client_settings(ctx) {
+            Ok(s) => s,
+            Err(o) => return o,
+        };
+        let on = settings.iter().any(|p| is(p, K_KRB, "enablecbacandarmor") && dword(p) == Some(1));
+        let missing = AffectedObject::new("Clients", "", "Kerberos\\Parameters\\EnableCbacAndArmor = 1 in keiner GPO gesetzt");
+        missing_anywhere(ctx, if on { vec![] } else { vec![missing] }, "Einstellung für Kerberos-Armoring auf Clients fehlt.")
     }
 }
 
@@ -583,5 +716,31 @@ mod tests {
         assert_eq!(run(&WsusUserProxy, &snap_with(vec![proxy.clone()])), Outcome::Pass);
         let url = set("{A}", K_WU, "wuserver", PolData::Text("http://wsus:8530".into()));
         assert!(matches!(run(&WsusUserProxy, &snap_with(vec![proxy, url])), Outcome::Finding { .. }));
+    }
+
+    #[test]
+    fn client_policies() {
+        let checks: [&dyn Check; 3] = [&ScriptHostFirewall, &RemoteDesktopLimits, &ClientArmoring];
+        let mut snap = snap_with(vec![]);
+        snap.domain.functional_level = Some(7);
+        for c in checks {
+            assert!(matches!(run(c, &snap), Outcome::NotApplicable(_))); // old snapshot
+        }
+        snap.sysvol.as_mut().unwrap().client_policies = true;
+        for c in checks {
+            assert!(matches!(run(c, &snap), Outcome::Finding { severity: Severity::Low, .. }));
+        }
+        let mut all: Vec<_> = SCRIPT_HOSTS.iter().map(|h| set("{C}", K_FW, h, PolData::Text("block".into()))).collect();
+        all.extend(["maxdisconnectiontime", "maxidletime", "fdisablecpm"].map(|v| set("{C}", K_TS, v, PolData::Dword(1))));
+        all.push(set("{C}", K_KRB, "enablecbacandarmor", PolData::Dword(1)));
+        snap.sysvol.as_mut().unwrap().policy_settings = all;
+        for c in checks {
+            assert_eq!(run(c, &snap), Outcome::Pass);
+        }
+        // 0 = no limit
+        for p in &mut snap.sysvol.as_mut().unwrap().policy_settings {
+            p.data = PolData::Dword(0);
+        }
+        assert!(matches!(run(&RemoteDesktopLimits, &snap), Outcome::Finding { .. }));
     }
 }

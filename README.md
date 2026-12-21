@@ -142,6 +142,9 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-020 | Defender-ASR-Regeln nicht per Gruppenrichtlinie gesetzt |
 | GPO-021 | WSUS über HTTP darf den Proxy des Benutzers verwenden |
 | GPO-022 | Skripte oder Dateien von Servern außerhalb der Gesamtstruktur |
+| GPO-023 | Skript-Programme (wscript, mshta, …) ohne ausgehende Firewall-Blockierregel |
+| GPO-024 | Remotedesktop ohne Zeitlimits oder mit Druckerumleitung |
+| GPO-025 | Kerberos-Armoring (FAST) auf den Clients nicht aktiviert |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.

@@ -219,6 +219,9 @@ pub struct Sysvol {
     /// (GPO folder, server) of UNC paths in script lists and GPP Files.
     #[serde(default)]
     pub unc_servers: Vec<(String, String)>,
+    /// Settings for GPO-023..025 were collected (false = snapshot from 0.3.1 or older).
+    #[serde(default)]
+    pub client_policies: bool,
 }
 
 

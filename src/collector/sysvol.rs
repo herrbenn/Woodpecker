@@ -70,7 +70,7 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 /// Scans `domain_root` (\\<DC>\SYSVOL\<domain>). Err only if the Policies
 /// folder itself is not readable; problems below it count as `unreadable`.
 pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
-    let mut out = Sysvol::default();
+    let mut out = Sysvol { client_policies: true, ..Default::default() };
     let policies = domain_root.join("Policies");
     walk(&policies, &mut out, |out, path, name, bytes| {
         let text = String::from_utf8_lossy(bytes);
@@ -222,10 +222,30 @@ const POL_KEYS: &[(&str, &str)] = &[
     (r"software\policies\microsoft\windows defender\real-time protection", "disablerealtimemonitoring"),
     (r"software\policies\microsoft\windows\lanmanworkstation", "allowinsecureguestauth"),
     (r"software\policies\microsoft\windows\windowsupdate", "setproxybehaviorforupdatedetection"),
+    (r"software\policies\microsoft\windows nt\terminal services", "maxdisconnectiontime"),
+    (r"software\policies\microsoft\windows nt\terminal services", "maxidletime"),
+    (r"software\policies\microsoft\windows nt\terminal services", "fdisablecpm"),
+    (r"software\microsoft\windows\currentversion\policies\system\kerberos\parameters", "enablecbacandarmor"),
 ];
 /// Attack surface reduction rules; value names are the rule GUIDs.
 const ASR_KEY: &str = r"software\policies\microsoft\windows defender\windows defender exploit guard\asr\rules";
 const HARDENED_KEY: &str = r"software\policies\microsoft\windows\networkprovider\hardenedpaths";
+
+const FIREWALL_KEY: &str = r"software\policies\microsoft\windowsfirewall\firewallrules";
+/// Script hosts that malware uses to download code (GPO-023).
+pub const SCRIPT_HOSTS: &[&str] = &["wscript.exe", "mshta.exe", "cscript.exe", "conhost.exe", "runscripthelper.exe"];
+
+/// Script host blocked by an active outbound rule ("v2.10|Action=Block|Active=TRUE|Dir=Out|App=…").
+fn blocked_script_host(rule: &str) -> Option<&'static str> {
+    let rule = rule.to_lowercase();
+    let fields: Vec<&str> = rule.split('|').collect();
+    if !["action=block", "active=true", "dir=out"].iter().all(|f| fields.contains(f)) {
+        return None;
+    }
+    let app = fields.iter().find_map(|f| f.strip_prefix("app="))?;
+    let exe = app.rsplit('\\').next()?;
+    SCRIPT_HOSTS.iter().copied().find(|h| *h == exe)
+}
 
 fn pol_wanted(key: &str, value: &str) -> bool {
     POL_KEYS.contains(&(key, value))
@@ -248,6 +268,14 @@ fn pol_file(out: &mut Sysvol, policies: &Path, path: &Path, bytes: &[u8]) {
     out.pol_files += 1;
     for e in entries {
         let (key, value) = (e.key.to_lowercase(), e.value.to_lowercase());
+        if key == FIREWALL_KEY {
+            // Only the program name is kept, not the customer's rule.
+            if let Some(host) = blocked_script_host(&utf16_z(&e.data)) {
+                let data = PolData::Text("block".into());
+                out.policy_settings.push(PolicySetting { gpo: parts[0].to_owned(), key, value: host.to_owned(), data });
+            }
+            continue;
+        }
         if !pol_wanted(&key, &value) {
             continue;
         }
@@ -559,5 +587,15 @@ mod tests {
         let h = script_hints("$p = ConvertTo-SecureString 'x' -AsPlainText -Force\nconn.Open \"Server=db;Password=abc\"");
         assert_eq!(h, vec!["ConvertTo-SecureString -AsPlainText", "password="]);
         assert!(script_hints("REM password=old\nnet use S: \\\\srv\\share").is_empty());
+    }
+
+    #[test]
+    fn firewall_rule_for_script_hosts() {
+        let app = r"App=%SystemRoot%\System32\WScript.exe";
+        let rule = |a: &str, on: &str, dir: &str| format!("v2.10|Action={a}|Active={on}|Dir={dir}|{app}|Name=x|");
+        assert_eq!(blocked_script_host(&rule("Block", "TRUE", "Out")), Some("wscript.exe"));
+        assert_eq!(blocked_script_host(&rule("Allow", "TRUE", "Out")), None);
+        assert_eq!(blocked_script_host(&rule("Block", "FALSE", "Out")), None);
+        assert_eq!(blocked_script_host(&rule("Block", "TRUE", "In")), None);
     }
 }
