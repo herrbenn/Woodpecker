@@ -5,6 +5,7 @@ use super::base_entry;
 use crate::error::{AdqError, Result};
 use crate::ldap::rootdse::RootDse;
 use crate::ldap::{Directory, Scope, SearchRequest};
+use crate::model::Bytes;
 use crate::model::misc::{DisplayMenu, MiscInfo};
 
 /// Each part fails on its own: a problem becomes a warning and the field stays `None`.
@@ -19,7 +20,18 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let java_schema = part(warnings, "Java-Schema", java_schema(dir, &root.schema_nc));
     let display_specifier_menus = part(warnings, "DisplaySpecifiers", display_menus(dir, &root.config_nc));
     let container_classes = part(warnings, "Schema-Klassen", container_classes(dir, &root.schema_nc));
-    MiscInfo { smartcard_pwd_rotation, sysvol_uses_frs, java_schema, display_specifier_menus, container_classes }
+    let dmsa_class_guid = part(warnings, "dMSA-Schemaklasse", dmsa_class_guid(dir, &root.schema_nc));
+    let subnets = part(warnings, "Subnetze", subnets(dir, &root.config_nc));
+    MiscInfo {
+        smartcard_pwd_rotation,
+        sysvol_uses_frs,
+        java_schema,
+        display_specifier_menus,
+        container_classes,
+        dmsa_class_guid,
+        subnets,
+        dc_addresses: None, // needs DNS, filled by the live collection
+    }
 }
 
 fn smartcard_rotation<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<bool> {
@@ -63,6 +75,25 @@ fn container_classes<D: Directory + ?Sized>(dir: &mut D, schema_nc: &str) -> Res
         }
     }
     names.sort_unstable();
+    Ok(names)
+}
+
+fn dmsa_class_guid<D: Directory + ?Sized>(dir: &mut D, schema_nc: &str) -> Result<Bytes> {
+    let filter = "(lDAPDisplayName=msDS-DelegatedManagedServiceAccount)";
+    let req = SearchRequest::new(schema_nc, Scope::OneLevel, filter, &["schemaIDGUID"]);
+    let found = search_or_empty(dir, &req)?;
+    Ok(Bytes(found.first().and_then(|e| e.first_bytes("schemaIDGUID")).map(<[u8]>::to_vec).unwrap_or_default()))
+}
+
+fn subnets<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Vec<String>> {
+    let base = format!("CN=Subnets,CN=Sites,{config_nc}");
+    let req = SearchRequest::new(&base, Scope::OneLevel, "(objectClass=subnet)", &["name"]);
+    let mut names = Vec::new();
+    for e in search_or_empty(dir, &req)? {
+        if let Some(n) = e.first_str("name")? {
+            names.push(n.to_owned());
+        }
+    }
     Ok(names)
 }
 

@@ -1,5 +1,6 @@
 //! Orchestration of a live run: discovery → connect → rootDSE → bind → collect.
 
+use std::net::ToSocketAddrs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +44,22 @@ pub fn collect_live(settings: &Settings, progress: &mut dyn FnMut(&str)) -> Resu
     };
     let mut snap = collector::collect(&mut conn, &root, meta, progress)?;
     conn.unbind();
+
+    progress("DNS: Adressen der Domain Controller …");
+    snap.misc.dc_addresses = Some(
+        snap.accounts
+            .iter()
+            .filter(|a| a.is_domain_controller())
+            .filter_map(|a| a.dns_host_name.clone())
+            .map(|host| {
+                let ips = (host.as_str(), 0u16)
+                    .to_socket_addrs()
+                    .map(|addrs| addrs.map(|a| a.ip()).collect())
+                    .unwrap_or_default();
+                (host, ips)
+            })
+            .collect(),
+    );
 
     progress("SYSVOL: Gruppenrichtlinien-Einstellungen (GPP-Kennwörter) …");
     let (dc, dom) = (&root.dns_host_name, &snap.domain.dns_name);

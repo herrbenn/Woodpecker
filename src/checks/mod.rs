@@ -18,6 +18,7 @@ pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
 pub mod misc;
+pub mod exposure;
 pub mod identity;
 pub mod pki;
 pub mod pki_certs;
@@ -300,6 +301,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(identity::DnsHostnameMismatch),
         Box::new(identity::UpnSamCollision),
         Box::new(identity::AdminWithMail),
+        Box::new(exposure::BadSuccessor),
+        Box::new(exposure::DcWithoutSubnet),
     ]
 }
 

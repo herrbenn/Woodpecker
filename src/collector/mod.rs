@@ -253,6 +253,7 @@ fn collect_org_units<D: Directory + ?Sized>(
                 .first_bytes(ATTR_SD)
                 .and_then(|b| SecurityDescriptor::parse(b).ok())
                 .map(|sd| sd.protects_from_deletion()),
+            security_descriptor: e.first_bytes(ATTR_SD).map(|b| Bytes(b.to_vec())),
         })
         .collect();
     Some(OrgUnits {

@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Bytes;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MiscInfo {
     /// msDS-ExpirePasswordsOnSmartCardOnlyAccounts on the domain head
@@ -23,6 +25,15 @@ pub struct MiscInfo {
     /// Schema classes derived from `container` that may be created below computers or users.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container_classes: Option<Vec<String>>,
+    /// schemaIDGUID of msDS-DelegatedManagedServiceAccount; empty = schema has no such class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dmsa_class_guid: Option<Bytes>,
+    /// Names of the subnet objects in CN=Sites, e.g. "10.0.0.0/24".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnets: Option<Vec<String>>,
+    /// DC host names with their resolved addresses (empty = not resolvable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dc_addresses: Option<Vec<(String, Vec<std::net::IpAddr>)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -32,6 +32,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-012 | Gefährliche Berechtigungen nicht privilegierter Principals auf DNS-Zonen |
 | PRIV-013 | Admin-Kontextmenü (DisplaySpecifier) zeigt außerhalb von SYSVOL |
 | PRIV-014 | Privilegierte Konten mit E-Mail-Adresse |
+| PRIV-015 | OUs erlauben nicht privilegierten Principals das Anlegen von dMSAs (BadSuccessor) |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -93,6 +94,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-032 | Trust-Kennwort wird nicht erneuert |
 | DOM-033 | Vertrauensstellung zu einer NT4-Domäne (Downlevel) |
 | DOM-034 | Schema-Klassen erlauben beliebige Unterobjekte unter Computern/Benutzern |
+| DOM-035 | Domain-Controller-Adressen ohne passendes Subnetz |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

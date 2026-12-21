@@ -138,6 +138,9 @@ pub struct OrgUnit {
     /// Deny-delete ACE for Everyone present ("protect from accidental
     /// deletion"). None = security descriptor not readable.
     pub protected: Option<bool>,
+    /// Owner + DACL; None = not readable or old snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_descriptor: Option<Bytes>,
 }
 
 /// dnsZone objects from DomainDnsZones, ForestDnsZones and the legacy

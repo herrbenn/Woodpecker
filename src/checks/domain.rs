@@ -713,9 +713,9 @@ mod tests {
             default_computers_dn: Some(format!("OU=Rechner,{DOMAIN_DN}")),
             default_users_dn: Some(format!("cn=users,{}", DOMAIN_DN.to_lowercase())),
             ous: vec![
-                OrgUnit { dn: format!("OU=A,{DOMAIN_DN}"), protected: Some(true) },
-                OrgUnit { dn: format!("OU=B,{DOMAIN_DN}"), protected: Some(false) },
-                OrgUnit { dn: format!("OU=C,{DOMAIN_DN}"), protected: None },
+                OrgUnit { dn: format!("OU=A,{DOMAIN_DN}"), protected: Some(true), security_descriptor: None },
+                OrgUnit { dn: format!("OU=B,{DOMAIN_DN}"), protected: Some(false), security_descriptor: None },
+                OrgUnit { dn: format!("OU=C,{DOMAIN_DN}"), protected: None, security_descriptor: None },
             ],
         };
         snap.org_units = Some(ou.clone());
