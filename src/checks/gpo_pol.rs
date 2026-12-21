@@ -1,0 +1,476 @@
+//! GPO checks on Machine\Registry.pol of GPOs linked to the domain root or
+//! OU=Domain Controllers (GPO-006..GPO-012). Reads only `Sysvol::policy_settings`.
+
+use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
+use crate::model::{PolData, PolicySetting};
+
+const REF_LLMNR: &str = "https://www.pingcastle.com/PingCastleFiles/ruleinfo/A-NoGPOLLMNR.html";
+const REF_WSUS: &str = "https://learn.microsoft.com/de-de/windows-server/administration/windows-server-update-services/deploy/2-configure-wsus";
+const REF_PS_LOG: &str = "https://www.pingcastle.com/PingCastleFiles/ruleinfo/A-AuditPowershell.html";
+const REF_ARMOR: &str = "https://www.pingcastle.com/PingCastleFiles/ruleinfo/S-KerberosArmoring.html";
+const REF_HARDENED: &str = "https://learn.microsoft.com/de-de/security-updates/securitybulletins/2015/ms15-011";
+const REF_DEFENDER: &str = "https://learn.microsoft.com/de-de/defender-endpoint/microsoft-defender-antivirus-windows";
+const REF_GUEST: &str = "https://learn.microsoft.com/de-de/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3";
+
+const K_DNS: &str = r"software\policies\microsoft\windows nt\dnsclient";
+const K_WU: &str = r"software\policies\microsoft\windows\windowsupdate";
+const K_PSLOG: &str = r"software\policies\microsoft\windows\powershell\scriptblocklogging";
+const K_KDC: &str = r"software\microsoft\windows\currentversion\policies\system\kdc\parameters";
+const K_DEF: &str = r"software\policies\microsoft\windows defender";
+const K_DEF_RT: &str = r"software\policies\microsoft\windows defender\real-time protection";
+const K_LANMAN: &str = r"software\policies\microsoft\windows\lanmanworkstation";
+const K_HARDENED: &str = r"software\policies\microsoft\windows\networkprovider\hardenedpaths";
+
+/// "Name {GUID}" if the GPO name is known, else the GUID.
+fn label(ctx: &Context<'_>, guid: &str) -> String {
+    ctx.snap
+        .group_policy
+        .as_ref()
+        .and_then(|gp| gp.gpos.iter().find(|g| g.guid.eq_ignore_ascii_case(guid)))
+        .and_then(|g| g.name.as_deref())
+        .map_or_else(|| guid.to_owned(), |n| format!("{n} {guid}"))
+}
+
+/// Whitelisted settings of GPOs linked to domain or Domain Controllers, or the
+/// reason the check cannot judge. Links with flag "disabled" are already
+/// dropped by the collector.
+/// shortcut: GPO order/enforcement, security filtering, WMI filters and the
+/// "computer configuration disabled" flag are ignored; upgrade when a false
+/// positive is reported.
+fn linked<'a>(ctx: &'a Context<'_>) -> Result<Vec<&'a PolicySetting>, Outcome> {
+    let Some(s) = &ctx.snap.sysvol else {
+        return Err(Outcome::NotApplicable("SYSVOL nicht geprüft (nicht erreichbar oder älterer Snapshot).".into()));
+    };
+    if s.pol_files == 0 {
+        return Err(Outcome::NotApplicable("Keine Registry.pol gelesen (SYSVOL nicht lesbar oder älterer Snapshot).".into()));
+    }
+    let Some(gp) = &ctx.snap.group_policy else {
+        return Err(Outcome::NotApplicable("Gruppenrichtlinienobjekte nicht erfasst.".into()));
+    };
+    let is_linked = |g: &str| gp.domain_links.iter().chain(&gp.dc_ou_links).any(|l| l.eq_ignore_ascii_case(g));
+    Ok(s.policy_settings.iter().filter(|p| is_linked(&p.gpo)).collect())
+}
+
+fn dword(p: &PolicySetting) -> Option<u32> {
+    match p.data {
+        PolData::Dword(n) => Some(n),
+        PolData::Text(_) => None,
+    }
+}
+
+fn text(p: &PolicySetting) -> &str {
+    match &p.data {
+        PolData::Text(t) => t,
+        PolData::Dword(_) => "",
+    }
+}
+
+fn is(p: &PolicySetting, key: &str, value: &str) -> bool {
+    p.key == key && p.value == value
+}
+
+/// Absence check: Pass if any linked setting satisfies `ok`, else one finding.
+fn absence(ctx: &Context<'_>, key: &str, value: &str, ok: impl Fn(u32) -> bool, severity: Severity, summary: &str, detail: &str) -> Outcome {
+    let settings = match linked(ctx) {
+        Ok(s) => s,
+        Err(o) => return o,
+    };
+    if settings.iter().any(|p| is(p, key, value) && dword(p).is_some_and(&ok)) {
+        return Outcome::Pass;
+    }
+    Outcome::Finding {
+        severity,
+        summary: summary.into(),
+        affected: vec![AffectedObject::new("Domäne / Domain Controllers", "", detail)],
+    }
+}
+
+/// Presence check: one affected entry per matching linked setting.
+fn presence(ctx: &Context<'_>, hit: impl Fn(&PolicySetting) -> Option<String>, severity: Severity, summary: impl Fn(usize) -> String) -> Outcome {
+    let settings = match linked(ctx) {
+        Ok(s) => s,
+        Err(o) => return o,
+    };
+    let affected: Vec<_> = settings
+        .iter()
+        .filter_map(|p| hit(p).map(|d| AffectedObject::new(label(ctx, &p.gpo), p.gpo.clone(), d)))
+        .collect();
+    if affected.is_empty() {
+        return Outcome::Pass;
+    }
+    Outcome::Finding { severity, summary: summary(affected.len()), affected }
+}
+
+// ---------------------------------------------------------------- GPO-006
+
+pub struct LlmnrNotDisabled;
+
+static GPO_006: CheckMeta = CheckMeta {
+    id: "GPO-006",
+    title: "LLMNR nicht per Gruppenrichtlinie deaktiviert",
+    category: Category::GroupPolicy,
+    rationale: "LLMNR ist in einer AD-Umgebung überflüssig (DNS ist Pflicht), lässt sich aber im \
+                lokalen Netz fälschen: Ein Angreifer beantwortet Namensanfragen und erhält so \
+                Net-NTLM-Hashes zum Knacken oder Weiterleiten (Responder).",
+    recommendation: "GPO an der Domäne: Computerkonfiguration > Administrative Vorlagen > Netzwerk > \
+                     DNS-Client > „Multicastnamensauflösung deaktivieren“ aktivieren \
+                     (EnableMulticast = 0).",
+    references: &[REF_LLMNR],
+};
+
+impl Check for LlmnrNotDisabled {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_006
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        absence(
+            ctx,
+            K_DNS,
+            "enablemulticast",
+            |v| v == 0,
+            Severity::Low,
+            "Keine an Domäne oder Domain Controllers verknüpfte GPO deaktiviert LLMNR.",
+            "DNSClient\\EnableMulticast = 0 wird von keiner verknüpften GPO gesetzt",
+        )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-007
+
+pub struct WsusHttp;
+
+static GPO_007: CheckMeta = CheckMeta {
+    id: "GPO-007",
+    title: "WSUS-Server per Gruppenrichtlinie über HTTP konfiguriert",
+    category: Category::GroupPolicy,
+    rationale: "Clients, die Updates von einem WSUS über http:// beziehen, lassen sich per \
+                Man-in-the-Middle mit manipulierten Updates versorgen (WSUSpect) oder zu \
+                NTLM-Relay-Zielen machen. Das kann zur Codeausführung als SYSTEM führen.",
+    recommendation: "WSUS auf HTTPS (Port 8531) umstellen und in der GPO „Internen Microsoft \
+                     Updatedienst angeben“ https://-URLs eintragen.",
+    references: &[REF_WSUS],
+};
+
+impl Check for WsusHttp {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_007
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        presence(
+            ctx,
+            |p| {
+                let url = text(p);
+                (p.key == K_WU && (p.value == "wuserver" || p.value == "wustatusserver") && url.to_ascii_lowercase().starts_with("http://"))
+                    .then(|| format!("{} = {url}", if p.value == "wuserver" { "WUServer" } else { "WUStatusServer" }))
+            },
+            Severity::Medium,
+            |n| format!("{n} WSUS-Einstellungen verwenden unverschlüsseltes HTTP."),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-008
+
+pub struct PowerShellLogging;
+
+static GPO_008: CheckMeta = CheckMeta {
+    id: "GPO-008",
+    title: "PowerShell-Skriptblockprotokollierung nicht per Gruppenrichtlinie aktiviert",
+    category: Category::GroupPolicy,
+    rationale: "Ohne Skriptblockprotokollierung (Ereignis 4104) hinterlassen PowerShell-Angriffe \
+                kaum Spuren, auch verschleierter Code wird nicht im Klartext festgehalten.",
+    recommendation: "GPO: Computerkonfiguration > Administrative Vorlagen > Windows-Komponenten > \
+                     Windows PowerShell > „PowerShell-Skriptblockprotokollierung aktivieren“; \
+                     Ereignisprotokoll per Weiterleitung zentral sammeln.",
+    references: &[REF_PS_LOG],
+};
+
+impl Check for PowerShellLogging {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_008
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        absence(
+            ctx,
+            K_PSLOG,
+            "enablescriptblocklogging",
+            |v| v == 1,
+            Severity::Low,
+            "Keine verknüpfte GPO aktiviert die PowerShell-Skriptblockprotokollierung.",
+            "ScriptBlockLogging\\EnableScriptBlockLogging = 1 wird von keiner verknüpften GPO gesetzt",
+        )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-009
+
+pub struct KerberosArmoring;
+
+static GPO_009: CheckMeta = CheckMeta {
+    id: "GPO-009",
+    title: "Kerberos-Armoring (FAST) auf den Domain Controllern nicht aktiviert",
+    category: Category::GroupPolicy,
+    rationale: "Kerberos-Armoring schützt Vorauthentifizierung und Fehlermeldungen in einem \
+                verschlüsselten Kanal; Offline-Angriffe auf mitgeschnittene AS-REQs (Kennwort-\
+                Raten) werden erschwert. Ab Domänenfunktionsebene 2012 verfügbar.",
+    recommendation: "GPO an Domain Controllers: „KDC-Unterstützung für Ansprüche, zusammengesetzte \
+                     Authentifizierung und Kerberos-Absicherung“ auf „Unterstützt“ stellen und \
+                     passend dazu den Kerberos-Client konfigurieren. Erst nach Test erzwingen.",
+    references: &[REF_ARMOR],
+};
+
+impl Check for KerberosArmoring {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_009
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        // 5 = Windows Server 2012
+        if ctx.snap.domain.functional_level.is_none_or(|l| l < 5) {
+            return Outcome::NotApplicable("Domänenfunktionsebene unter Windows Server 2012 oder unbekannt.".into());
+        }
+        absence(
+            ctx,
+            K_KDC,
+            "enablecbacandarmor",
+            |v| v >= 1,
+            Severity::Low,
+            "Keine verknüpfte GPO aktiviert Kerberos-Armoring auf den Domain Controllern.",
+            "KDC\\Parameters\\EnableCbacAndArmor >= 1 wird von keiner verknüpften GPO gesetzt",
+        )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-010
+
+pub struct HardenedPaths;
+
+static GPO_010: CheckMeta = CheckMeta {
+    id: "GPO-010",
+    title: "UNC Hardened Paths für SYSVOL/NETLOGON abgeschwächt",
+    category: Category::GroupPolicy,
+    rationale: "Seit MS15-011/MS15-014 verlangt Windows für \\\\*\\SYSVOL und \\\\*\\NETLOGON \
+                gegenseitige Authentifizierung und Integrität. Setzt eine GPO diese Anforderungen \
+                herab, können Angreifer im Netz Gruppenrichtlinien manipulieren (Man-in-the-Middle) \
+                und Code auf Clients und DCs ausführen.",
+    recommendation: "Überschreibungen unter „Gehärtete UNC-Pfade“ entfernen oder auf \
+                     RequireMutualAuthentication=1, RequireIntegrity=1 setzen.",
+    references: &[REF_HARDENED],
+};
+
+impl Check for HardenedPaths {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_010
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        presence(
+            ctx,
+            |p| {
+                if p.key != K_HARDENED {
+                    return None;
+                }
+                let v: String = text(p).to_ascii_lowercase().split_whitespace().collect();
+                let missing: Vec<&str> = [("requiremutualauthentication=1", "gegenseitige Authentifizierung"), ("requireintegrity=1", "Integrität")]
+                    .iter()
+                    .filter(|(flag, _)| !v.contains(flag))
+                    .map(|(_, n)| *n)
+                    .collect();
+                (!missing.is_empty()).then(|| format!("Pfad {}: nicht erzwungen: {}", p.value, missing.join(", ")))
+            },
+            Severity::Medium,
+            |n| format!("{n} Hardened-Paths-Einträge für SYSVOL/NETLOGON verlangen nicht Authentifizierung und Integrität."),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-011
+
+pub struct DefenderDisabled;
+
+static GPO_011: CheckMeta = CheckMeta {
+    id: "GPO-011",
+    title: "Microsoft Defender Antivirus per Gruppenrichtlinie deaktiviert",
+    category: Category::GroupPolicy,
+    rationale: "Eine GPO an der Domäne oder an den Domain Controllern, die Defender oder den \
+                Echtzeitschutz abschaltet, nimmt DCs und Mitgliedsrechnern den Malware-Schutz, \
+                sofern kein anderer Virenscanner ihn ersetzt.",
+    recommendation: "Prüfen, ob ein anderer Virenscanner auf allen betroffenen Systemen aktiv ist; \
+                     andernfalls DisableAntiSpyware/DisableRealtimeMonitoring entfernen. Für \
+                     Ausnahmen Ausschlüsse statt Abschaltung nutzen.",
+    references: &[REF_DEFENDER],
+};
+
+impl Check for DefenderDisabled {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_011
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        presence(
+            ctx,
+            |p| {
+                let name = if is(p, K_DEF, "disableantispyware") {
+                    "DisableAntiSpyware"
+                } else if is(p, K_DEF_RT, "disablerealtimemonitoring") {
+                    "DisableRealtimeMonitoring"
+                } else {
+                    return None;
+                };
+                (dword(p) == Some(1)).then(|| format!("{name} = 1"))
+            },
+            Severity::Medium,
+            |n| format!("{n} Einstellungen schalten Microsoft Defender ab."),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- GPO-012
+
+pub struct InsecureGuestLogons;
+
+static GPO_012: CheckMeta = CheckMeta {
+    id: "GPO-012",
+    title: "Unsichere Gastanmeldungen (SMB) per Gruppenrichtlinie erlaubt",
+    category: Category::GroupPolicy,
+    rationale: "Mit AllowInsecureGuestAuth = 1 verbinden sich Clients auch mit SMB-Servern, die \
+                Gastzugriff ohne Authentifizierung, Signierung oder Verschlüsselung anbieten. \
+                Das ermöglicht Man-in-the-Middle- und Spoofing-Angriffe auf Dateifreigaben.",
+    recommendation: "„Unsichere Gastanmeldungen aktivieren“ auf „Deaktiviert“ bzw. nicht \
+                     konfiguriert stellen; Freigaben ohne Authentifizierung ersetzen.",
+    references: &[REF_GUEST],
+};
+
+impl Check for InsecureGuestLogons {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_012
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        presence(
+            ctx,
+            |p| (is(p, K_LANMAN, "allowinsecureguestauth") && dword(p) == Some(1)).then(|| "AllowInsecureGuestAuth = 1".to_owned()),
+            Severity::Medium,
+            |n| format!("{n} GPOs erlauben unsichere SMB-Gastanmeldungen."),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testutil::*;
+    use super::*;
+    use crate::config::Thresholds;
+    use crate::model::{GroupPolicy, Sysvol};
+
+    fn set(gpo: &str, key: &str, value: &str, data: PolData) -> PolicySetting {
+        PolicySetting { gpo: gpo.into(), key: key.into(), value: value.into(), data }
+    }
+
+    /// Snapshot with {A} linked to the domain, {B} to Domain Controllers, {C} unlinked.
+    fn snap_with(settings: Vec<PolicySetting>) -> crate::model::Snapshot {
+        let mut snap = base();
+        snap.group_policy = Some(GroupPolicy { gpos: vec![], domain_links: vec!["{A}".into()], dc_ou_links: vec!["{b}".into()] });
+        snap.sysvol = Some(Sysvol { pol_files: 3, policy_settings: settings, ..Default::default() });
+        snap
+    }
+
+    fn run(c: &dyn Check, snap: &crate::model::Snapshot) -> Outcome {
+        c.run(&Context::new(snap, &Thresholds::default()))
+    }
+
+    #[test]
+    fn not_applicable_without_data() {
+        let mut snap = base();
+        assert!(matches!(run(&LlmnrNotDisabled, &snap), Outcome::NotApplicable(_)));
+        snap = snap_with(vec![]);
+        snap.sysvol.as_mut().unwrap().pol_files = 0; // old snapshot
+        assert!(matches!(run(&LlmnrNotDisabled, &snap), Outcome::NotApplicable(_)));
+        snap.sysvol.as_mut().unwrap().pol_files = 1;
+        snap.group_policy = None;
+        assert!(matches!(run(&WsusHttp, &snap), Outcome::NotApplicable(_)));
+    }
+
+    #[test]
+    fn llmnr() {
+        let mut snap = snap_with(vec![]);
+        let Outcome::Finding { severity, affected, .. } = run(&LlmnrNotDisabled, &snap) else { panic!("Fund erwartet") };
+        assert_eq!(severity, Severity::Low);
+        assert_eq!(affected.len(), 1);
+        // set to 1 (enabled) or only in an unlinked GPO: still a finding
+        snap.sysvol.as_mut().unwrap().policy_settings = vec![
+            set("{A}", K_DNS, "enablemulticast", PolData::Dword(1)),
+            set("{C}", K_DNS, "enablemulticast", PolData::Dword(0)),
+        ];
+        assert!(matches!(run(&LlmnrNotDisabled, &snap), Outcome::Finding { .. }));
+        snap.sysvol.as_mut().unwrap().policy_settings.push(set("{B}", K_DNS, "enablemulticast", PolData::Dword(0)));
+        assert_eq!(run(&LlmnrNotDisabled, &snap), Outcome::Pass);
+    }
+
+    #[test]
+    fn wsus_http() {
+        let mut snap = snap_with(vec![
+            set("{A}", K_WU, "wuserver", PolData::Text("https://wsus:8531".into())),
+            set("{C}", K_WU, "wuserver", PolData::Text("http://old".into())),
+        ]);
+        assert_eq!(run(&WsusHttp, &snap), Outcome::Pass);
+        snap.sysvol.as_mut().unwrap().policy_settings.push(set("{A}", K_WU, "wustatusserver", PolData::Text("HTTP://wsus:8530".into())));
+        let Outcome::Finding { affected, .. } = run(&WsusHttp, &snap) else { panic!("Fund erwartet") };
+        assert_eq!(affected.len(), 1);
+        assert!(affected[0].detail.contains("WUStatusServer"));
+    }
+
+    #[test]
+    fn powershell_logging() {
+        let mut snap = snap_with(vec![set("{A}", K_PSLOG, "enablescriptblocklogging", PolData::Dword(0))]);
+        assert!(matches!(run(&PowerShellLogging, &snap), Outcome::Finding { severity: Severity::Low, .. }));
+        snap.sysvol.as_mut().unwrap().policy_settings[0].data = PolData::Dword(1);
+        assert_eq!(run(&PowerShellLogging, &snap), Outcome::Pass);
+    }
+
+    #[test]
+    fn kerberos_armoring() {
+        let mut snap = snap_with(vec![]);
+        assert!(matches!(run(&KerberosArmoring, &snap), Outcome::Finding { .. }));
+        snap.domain.functional_level = Some(4); // 2008 R2
+        assert!(matches!(run(&KerberosArmoring, &snap), Outcome::NotApplicable(_)));
+        snap.domain.functional_level = Some(7);
+        snap.sysvol.as_mut().unwrap().policy_settings.push(set("{B}", K_KDC, "enablecbacandarmor", PolData::Dword(1)));
+        assert_eq!(run(&KerberosArmoring, &snap), Outcome::Pass);
+    }
+
+    #[test]
+    fn hardened_paths() {
+        let strong = "RequireMutualAuthentication=1, RequireIntegrity=1";
+        let mut snap = snap_with(vec![
+            set("{A}", K_HARDENED, r"\\*\sysvol", PolData::Text(strong.into())),
+            set("{A}", K_HARDENED, r"\\*\netlogon", PolData::Text("RequireMutualAuthentication=1,RequireIntegrity=1,RequirePrivacy=1".into())),
+        ]);
+        assert_eq!(run(&HardenedPaths, &snap), Outcome::Pass);
+        snap.sysvol.as_mut().unwrap().policy_settings.push(set("{b}", K_HARDENED, r"\\*\netlogon", PolData::Text("RequireMutualAuthentication=0,RequireIntegrity=1".into())));
+        let Outcome::Finding { severity, affected, .. } = run(&HardenedPaths, &snap) else { panic!("Fund erwartet") };
+        assert_eq!(severity, Severity::Medium);
+        assert_eq!(affected.len(), 1);
+        assert!(affected[0].detail.contains("Authentifizierung") && !affected[0].detail.contains("Integrität"));
+    }
+
+    #[test]
+    fn defender_and_guest() {
+        let mut snap = snap_with(vec![
+            set("{A}", K_DEF, "disableantispyware", PolData::Dword(0)),
+            set("{A}", K_DEF_RT, "disablerealtimemonitoring", PolData::Dword(0)),
+            set("{A}", K_LANMAN, "allowinsecureguestauth", PolData::Dword(0)),
+        ]);
+        assert_eq!(run(&DefenderDisabled, &snap), Outcome::Pass);
+        assert_eq!(run(&InsecureGuestLogons, &snap), Outcome::Pass);
+        let s = &mut snap.sysvol.as_mut().unwrap().policy_settings;
+        s[1].data = PolData::Dword(1);
+        s[2].data = PolData::Dword(1);
+        let Outcome::Finding { affected, .. } = run(&DefenderDisabled, &snap) else { panic!("Fund erwartet") };
+        assert!(affected[0].detail.starts_with("DisableRealtimeMonitoring"));
+        assert!(matches!(run(&InsecureGuestLogons, &snap), Outcome::Finding { severity: Severity::Medium, .. }));
+    }
+}

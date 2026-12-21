@@ -12,6 +12,7 @@ pub mod delegation;
 pub mod dns;
 pub mod domain;
 pub mod gpo;
+pub mod gpo_pol;
 pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
@@ -277,6 +278,13 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(misc::JavaSchema),
         Box::new(misc::UnresolvedSidAces),
         Box::new(misc::DisplaySpecifierMenus),
+        Box::new(gpo_pol::LlmnrNotDisabled),
+        Box::new(gpo_pol::WsusHttp),
+        Box::new(gpo_pol::PowerShellLogging),
+        Box::new(gpo_pol::KerberosArmoring),
+        Box::new(gpo_pol::HardenedPaths),
+        Box::new(gpo_pol::DefenderDisabled),
+        Box::new(gpo_pol::InsecureGuestLogons),
     ]
 }
 

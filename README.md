@@ -107,6 +107,13 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-003 | Mögliche Klartext-Kennwörter in Skripten auf SYSVOL/NETLOGON |
 | GPO-005 | Gefährliche Benutzerrechte (Debug, Backup, Treiber laden, Delegierung, lokale/RDP-Anmeldung) in GPOs von Domäne/DCs für unerwartete Principals |
 | GPO-004 | Unsichere Sicherheitsoptionen in GPOs von Domäne/DCs (NTLMv1/LM-Hash, SMB-/LDAP-Signing, anonyme Auflistung, Zerologon) |
+| GPO-006 | LLMNR nicht per Gruppenrichtlinie deaktiviert |
+| GPO-007 | WSUS-Server per Gruppenrichtlinie über HTTP konfiguriert |
+| GPO-008 | PowerShell-Skriptblockprotokollierung nicht per Gruppenrichtlinie aktiviert |
+| GPO-009 | Kerberos-Armoring (FAST) auf den Domain Controllern nicht aktiviert |
+| GPO-010 | UNC Hardened Paths für SYSVOL/NETLOGON abgeschwächt |
+| GPO-011 | Microsoft Defender Antivirus per Gruppenrichtlinie deaktiviert |
+| GPO-012 | Unsichere Gastanmeldungen (SMB) per Gruppenrichtlinie erlaubt |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.

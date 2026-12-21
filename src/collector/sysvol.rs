@@ -10,7 +10,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::model::{GppPassword, PrivilegeRight, ScriptHint, SecuritySetting, Sysvol};
+use crate::model::{GppPassword, PolData, PolicySetting, PrivilegeRight, ScriptHint, SecuritySetting, Sysvol};
 
 /// User rights that give (near) full control when granted to the wrong principals.
 const PRIVILEGE_RIGHTS: &[&str] = &[
@@ -52,6 +52,7 @@ const GPP_FILES: &[&str] = &[
     "drives.xml",
     "printers.xml",
 ];
+const REGISTRY_POL: &str = "registry.pol";
 const SCRIPT_EXTENSIONS: &[&str] = &["bat", "cmd", "ps1", "psm1", "vbs", "kix"];
 /// Policies\{GUID}\Machine\Preferences\Groups\Groups.xml is depth 4; leave room.
 const MAX_DEPTH: usize = 8;
@@ -65,7 +66,9 @@ pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
     let policies = domain_root.join("Policies");
     walk(&policies, &mut out, |out, path, name, bytes| {
         let text = String::from_utf8_lossy(bytes);
-        if GPP_FILES.contains(&name) {
+        if name == REGISTRY_POL {
+            pol_file(out, &policies, path, bytes);
+        } else if GPP_FILES.contains(&name) {
             gpp_file(out, &policies, path, &text);
         } else if name == SECURITY_TEMPLATE {
             security_file(out, &policies, path, bytes);
@@ -75,12 +78,13 @@ pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
     })?;
     // scripts may be missing (no logon scripts); that is not an error.
     let _ = walk(&domain_root.join("scripts"), &mut out, |out, path, name, bytes| {
-        if !GPP_FILES.contains(&name) {
+        if !GPP_FILES.contains(&name) && name != REGISTRY_POL {
             script_file(out, domain_root, path, &String::from_utf8_lossy(bytes));
         }
     });
     out.gpp_passwords.sort_by(|a, b| a.file.cmp(&b.file));
     out.script_hints.sort_by(|a, b| a.file.cmp(&b.file));
+    out.policy_settings.sort_by(|a, b| (&a.gpo, &a.key, &a.value).cmp(&(&b.gpo, &b.key, &b.value)));
     Ok(out)
 }
 
@@ -111,7 +115,7 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             }
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let is_script = name.rsplit_once('.').is_some_and(|(_, ext)| SCRIPT_EXTENSIONS.contains(&ext));
-            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || name == SECURITY_TEMPLATE || is_script) {
+            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || name == SECURITY_TEMPLATE || name == REGISTRY_POL || is_script) {
                 continue;
             }
             let content = match entry.metadata() {
@@ -159,6 +163,112 @@ fn gpp_file(out: &mut Sysvol, policies: &Path, path: &Path, text: &str) {
         entries: u32::try_from(entries).unwrap_or(u32::MAX),
         accounts,
     });
+}
+
+// ---- Registry.pol (GPO-006..GPO-012) ----
+
+/// Registry values worth keeping; everything else in a Registry.pol is dropped
+/// right after parsing. (key, value) lower-case.
+const POL_KEYS: &[(&str, &str)] = &[
+    (r"software\policies\microsoft\windows nt\dnsclient", "enablemulticast"),
+    (r"software\policies\microsoft\windows\windowsupdate", "wuserver"),
+    (r"software\policies\microsoft\windows\windowsupdate", "wustatusserver"),
+    (r"software\policies\microsoft\windows\powershell\scriptblocklogging", "enablescriptblocklogging"),
+    (r"software\microsoft\windows\currentversion\policies\system\kdc\parameters", "enablecbacandarmor"),
+    (r"software\policies\microsoft\windows defender", "disableantispyware"),
+    (r"software\policies\microsoft\windows defender\real-time protection", "disablerealtimemonitoring"),
+    (r"software\policies\microsoft\windows\lanmanworkstation", "allowinsecureguestauth"),
+];
+const HARDENED_KEY: &str = r"software\policies\microsoft\windows\networkprovider\hardenedpaths";
+
+fn pol_wanted(key: &str, value: &str) -> bool {
+    POL_KEYS.contains(&(key, value))
+        // Only the SYSVOL/NETLOGON (or \\*\* wildcard) entries are of interest.
+        || (key == HARDENED_KEY && (value.contains("sysvol") || value.contains("netlogon") || value.ends_with("\\*")))
+}
+
+fn pol_file(out: &mut Sysvol, policies: &Path, path: &Path, bytes: &[u8]) {
+    // Only Policies\{GUID}\Machine\Registry.pol (User\ is irrelevant for HKLM settings).
+    let file = rel(policies, path);
+    let parts: Vec<&str> = file.split('\\').collect();
+    if parts.len() != 3 || !parts[1].eq_ignore_ascii_case("machine") {
+        return;
+    }
+    let Some(entries) = parse_pol(bytes) else {
+        out.unreadable += 1;
+        return;
+    };
+    out.pol_files += 1;
+    for e in entries {
+        let (key, value) = (e.key.to_lowercase(), e.value.to_lowercase());
+        if !pol_wanted(&key, &value) {
+            continue;
+        }
+        let data = match (e.kind, e.data.as_slice()) {
+            (4, [a, b, c, d]) => PolData::Dword(u32::from_le_bytes([*a, *b, *c, *d])),
+            (1 | 2, d) => PolData::Text(utf16_z(d)),
+            _ => continue,
+        };
+        out.policy_settings.push(PolicySetting { gpo: parts[0].to_owned(), key, value, data });
+    }
+}
+
+struct PolEntry {
+    key: String,
+    value: String,
+    kind: u32,
+    data: Vec<u8>,
+}
+
+fn utf16_z(b: &[u8]) -> String {
+    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Parses a PReg file: "PReg" + u32 version 1, then "[key;value;type;size;data]"
+/// (all delimiters UTF-16LE, type/size u32 LE). None if the header is wrong or
+/// the file is truncated/garbled; entries with value names starting "**"
+/// (**del., **DeleteValues …) are directives and skipped.
+fn parse_pol(b: &[u8]) -> Option<Vec<PolEntry>> {
+    if b.len() < 8 || &b[..4] != b"PReg" || b[4..8] != 1u32.to_le_bytes() {
+        return None;
+    }
+    let mut pos = 8;
+    let mut out = Vec::new();
+    let unit = |pos: &mut usize| -> Option<u16> {
+        let u = u16::from_le_bytes(b.get(*pos..pos.checked_add(2)?)?.try_into().ok()?);
+        *pos += 2;
+        Some(u)
+    };
+    let expect = |pos: &mut usize, ch: u8| -> Option<()> { (unit(pos)? == u16::from(ch)).then_some(()) };
+    let string = |pos: &mut usize| -> Option<String> {
+        let start = *pos;
+        while unit(pos)? != 0 {}
+        Some(utf16_z(&b[start..*pos]))
+    };
+    let dword = |pos: &mut usize| -> Option<u32> {
+        let v = u32::from_le_bytes(b.get(*pos..pos.checked_add(4)?)?.try_into().ok()?);
+        *pos += 4;
+        Some(v)
+    };
+    while pos < b.len() {
+        expect(&mut pos, b'[')?;
+        let key = string(&mut pos)?;
+        expect(&mut pos, b';')?;
+        let value = string(&mut pos)?;
+        expect(&mut pos, b';')?;
+        let kind = dword(&mut pos)?;
+        expect(&mut pos, b';')?;
+        let size = usize::try_from(dword(&mut pos)?).ok()?;
+        expect(&mut pos, b';')?;
+        let data = b.get(pos..pos.checked_add(size)?)?.to_vec();
+        pos += size;
+        expect(&mut pos, b']')?;
+        if !value.starts_with("**") {
+            out.push(PolEntry { key, value, kind, data });
+        }
+    }
+    Some(out)
 }
 
 /// GptTmpl.inf is UTF-16LE with BOM when written by the GPO editor, UTF-8/ANSI otherwise.
@@ -319,6 +429,71 @@ mod tests {
         assert_eq!(got, vec![("{AAAA}", "LmCompatibilityLevel", 1), ("{AAAA}", "NoLMHash", 0)]);
         assert_eq!(s.privilege_rights.len(), 1);
         assert_eq!(s.privilege_rights[0].principals, vec!["S-1-5-32-544", "S-1-5-21-1-2-3-1104"]);
+    }
+
+    /// Hand-built PReg blob: entries (key, value, type, data).
+    fn pol_blob(entries: &[(&str, &str, u32, Vec<u8>)]) -> Vec<u8> {
+        let u = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let mut b = b"PReg".to_vec();
+        b.extend(1u32.to_le_bytes());
+        for (k, v, t, d) in entries {
+            b.extend([b'[', 0]);
+            b.extend(u(k));
+            b.extend([b';', 0]);
+            b.extend(u(v));
+            b.extend([b';', 0]);
+            b.extend(t.to_le_bytes());
+            b.extend([b';', 0]);
+            b.extend((d.len() as u32).to_le_bytes());
+            b.extend([b';', 0]);
+            b.extend(d);
+            b.extend([b']', 0]);
+        }
+        b
+    }
+
+    #[test]
+    fn pol_parser_and_whitelist() {
+        let dword = |n: u32| n.to_le_bytes().to_vec();
+        let text = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let blob = pol_blob(&[
+            (r"Software\Policies\Microsoft\Windows NT\DNSClient", "EnableMulticast", 4, dword(0)),
+            (r"Software\Policies\Microsoft\Windows\WindowsUpdate", "WUServer", 1, text("http://wsus:8530")),
+            (r"Software\Policies\Microsoft\Windows\WindowsUpdate", "**del.WUStatusServer", 1, text(" ")),
+            (r"Software\Policies\Other", "Secret", 1, text("geheim")),
+            (r"Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths", r"\\*\SYSVOL", 1, text("RequireMutualAuthentication=0")),
+            (r"Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths", r"\\*\Share", 1, text("x")),
+        ]);
+        assert_eq!(parse_pol(&blob).unwrap().len(), 5); // **del. directive skipped
+        let root = tmp("pol");
+        let m = root.join("Policies/{G}/Machine");
+        fs::create_dir_all(&m).unwrap();
+        fs::write(m.join("Registry.pol"), &blob).unwrap();
+        // A User\ pol is ignored, a truncated one counts as unreadable.
+        fs::create_dir_all(root.join("Policies/{G}/User")).unwrap();
+        fs::write(root.join("Policies/{G}/User/Registry.pol"), &blob).unwrap();
+        fs::create_dir_all(root.join("Policies/{H}/Machine")).unwrap();
+        fs::write(root.join("Policies/{H}/Machine/Registry.pol"), &blob[..blob.len() - 3]).unwrap();
+        let s = scan(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(s.pol_files, 1);
+        assert_eq!(s.unreadable, 1);
+        assert_eq!(s.policy_settings.len(), 3);
+        assert!(s.policy_settings.iter().any(|p| p.value == "enablemulticast" && p.data == PolData::Dword(0)));
+        assert!(!serde_json::to_string(&s).unwrap().contains("geheim"));
+    }
+
+    #[test]
+    fn pol_parser_rejects_garbage() {
+        assert!(parse_pol(b"").is_none());
+        assert!(parse_pol(b"PReg\x02\0\0\0").is_none());
+        assert!(parse_pol(b"PReg\x01\0\0\0[\0a\0").is_none());
+        // size field larger than the file must not panic
+        let mut b = pol_blob(&[("k", "v", 3, vec![1, 2])]);
+        let at = b.len() - 2 - 2 - 2 - 4;
+        b[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_pol(&b).is_none());
+        assert_eq!(parse_pol(b"PReg\x01\0\0\0").unwrap().len(), 0);
     }
 
     #[test]
