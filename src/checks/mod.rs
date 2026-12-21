@@ -18,6 +18,7 @@ pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
 pub mod misc;
+pub mod identity;
 pub mod pki;
 pub mod pki_certs;
 pub mod privileged;
@@ -292,6 +293,13 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo_policy::BroadGroupMembers),
         Box::new(gpo_policy::BroadPrivileges),
         Box::new(gpo_policy::ScriptExtensions),
+        Box::new(identity::TrustWithoutAes),
+        Box::new(identity::StaleTrustSecret),
+        Box::new(identity::DownlevelTrust),
+        Box::new(identity::ContainerClasses),
+        Box::new(identity::DnsHostnameMismatch),
+        Box::new(identity::UpnSamCollision),
+        Box::new(identity::AdminWithMail),
     ]
 }
 

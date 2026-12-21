@@ -20,6 +20,9 @@ pub struct MiscInfo {
     /// adminContextMenu values of DisplaySpecifiers that contain a UNC path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_specifier_menus: Option<Vec<DisplayMenu>>,
+    /// Schema classes derived from `container` that may be created below computers or users.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_classes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

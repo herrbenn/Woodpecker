@@ -31,6 +31,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-010 | Deaktivierte Konten in privilegierten Gruppen |
 | PRIV-012 | Gefährliche Berechtigungen nicht privilegierter Principals auf DNS-Zonen |
 | PRIV-013 | Admin-Kontextmenü (DisplaySpecifier) zeigt außerhalb von SYSVOL |
+| PRIV-014 | Privilegierte Konten mit E-Mail-Adresse |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -56,6 +57,8 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-015 | Replikationskonflikt-Objekte (CNF) und Duplikate |
 | HYG-016 | Konten ohne AES-Kerberos-Schlüssel |
 | HYG-017 | SID-History-Überwachungsgruppe (<NetBIOS>$$$) vorhanden |
+| HYG-018 | dNSHostName passt nicht zum Computerkonto |
+| HYG-019 | UPN-Präfix gleicht dem Anmeldenamen eines anderen Kontos |
 | DOM-001 | Standard-Kennwortrichtlinie |
 | DOM-002 | Fine-Grained Password Policies |
 | DOM-003 | ms-DS-MachineAccountQuota |
@@ -86,6 +89,10 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-028 | SYSVOL-Replikation noch per NTFRS |
 | DOM-029 | Java-Schemaerweiterung (RFC 2713) |
 | DOM-030 | Berechtigungen für nicht auflösbare SIDs (Domäne, AdminSDHolder, GPOs) |
+| DOM-031 | Vertrauensstellung ohne AES-Verschlüsselung |
+| DOM-032 | Trust-Kennwort wird nicht erneuert |
+| DOM-033 | Vertrauensstellung zu einer NT4-Domäne (Downlevel) |
+| DOM-034 | Schema-Klassen erlauben beliebige Unterobjekte unter Computern/Benutzern |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |

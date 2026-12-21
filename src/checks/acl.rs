@@ -668,6 +668,8 @@ mod tests {
             attributes: crate::model::flags::trust_attributes::WITHIN_FOREST,
             sid: Some(parent.clone()),
             when_created: None,
+            supported_enc_types: None,
+            when_changed: None,
         });
         let t = Thresholds::default();
         let ctx = Context::new(&snap, &t);

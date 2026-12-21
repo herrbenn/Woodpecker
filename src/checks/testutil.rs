@@ -26,6 +26,7 @@ pub fn user(sam: &str, rid: u32) -> Account {
         dn: format!("CN={sam},CN=Users,{DOMAIN_DN}"),
         sid: dom_sid().with_rid(rid),
         upn: None,
+        has_mail: None,
         display_name: None,
         uac: uac::NORMAL_ACCOUNT,
         primary_group_rid: Some(wk::RID_DOMAIN_USERS),

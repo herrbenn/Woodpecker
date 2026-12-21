@@ -652,6 +652,8 @@ mod dom020_tests {
             attributes,
             sid: None,
             when_created: None,
+            supported_enc_types: None,
+            when_changed: None,
         }
     }
 
@@ -844,6 +846,8 @@ mod tests {
             attributes: 0,
             sid: None,
             when_created: None,
+            supported_enc_types: None,
+            when_changed: None,
         };
         snap.trusts.push(ext.clone());
         let Outcome::Finding { severity, affected, .. } = run(&Trusts, &snap) else { panic!() };

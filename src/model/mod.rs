@@ -389,6 +389,9 @@ pub struct Account {
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Whether `mail` is set (the address is not stored); None = old snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_mail: Option<bool>,
     /// Names (never values) of set attributes that often hold plaintext
     /// passwords: userPassword, unixUserPassword, msSFU30Password.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -487,6 +490,11 @@ pub struct Trust {
     pub attributes: u32,
     pub sid: Option<Sid>,
     pub when_created: Option<i64>,
+    /// msDS-SupportedEncryptionTypes (unset = `Some(0)`); None = old snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supported_enc_types: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_changed: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -566,6 +574,7 @@ mod tests {
                 dn: "CN=DC01,OU=Domain Controllers,DC=corp,DC=example".into(),
                 sid: dom.with_rid(1000),
                 upn: None,
+                has_mail: Some(false),
                 display_name: None,
                 uac: uac::SERVER_TRUST_ACCOUNT | uac::TRUSTED_FOR_DELEGATION,
                 primary_group_rid: Some(516),

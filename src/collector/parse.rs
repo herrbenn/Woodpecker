@@ -33,6 +33,7 @@ const ACCOUNT_ATTRS_BASE: &[&str] = &[
     "operatingSystem",
     "operatingSystemVersion",
     "dNSHostName",
+    "mail",
     "userPrincipalName",
     "displayName",
     "description",
@@ -93,6 +94,8 @@ pub const TRUST_ATTRS: &[&str] = &[
     "trustAttributes",
     "securityIdentifier",
     "whenCreated",
+    "whenChanged",
+    "msDS-SupportedEncryptionTypes",
 ];
 
 pub const PSO_ATTRS: &[&str] = &[
@@ -200,6 +203,7 @@ pub fn parse_account(e: &RawEntry) -> Result<Account> {
         windows_laps_expiration: filetime(e, ATTR_WINDOWS_LAPS)?,
         security_descriptor: None,
         description: opt_str(e, "description")?,
+        has_mail: Some(e.first_str("mail")?.is_some()),
         password_attributes: PASSWORD_ATTRS.iter().filter(|a| e.has(a)).map(|a| (*a).to_owned()).collect(),
     })
 }
@@ -236,6 +240,8 @@ pub fn parse_trust(e: &RawEntry) -> Result<Trust> {
             .map(|b| sid_from(e, "securityIdentifier", b))
             .transpose()?,
         when_created: generalized(e, "whenCreated")?,
+        supported_enc_types: Some(e.first_u32_bits("msDS-SupportedEncryptionTypes")?.unwrap_or(0)),
+        when_changed: generalized(e, "whenChanged")?,
     })
 }
 

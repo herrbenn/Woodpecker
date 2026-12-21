@@ -18,7 +18,8 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let sysvol_uses_frs = part(warnings, "FRS-Container", base_entry(dir, &frs_dn, &["cn"]).map(|e| e.is_some()));
     let java_schema = part(warnings, "Java-Schema", java_schema(dir, &root.schema_nc));
     let display_specifier_menus = part(warnings, "DisplaySpecifiers", display_menus(dir, &root.config_nc));
-    MiscInfo { smartcard_pwd_rotation, sysvol_uses_frs, java_schema, display_specifier_menus }
+    let container_classes = part(warnings, "Schema-Klassen", container_classes(dir, &root.schema_nc));
+    MiscInfo { smartcard_pwd_rotation, sysvol_uses_frs, java_schema, display_specifier_menus, container_classes }
 }
 
 fn smartcard_rotation<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<bool> {
@@ -40,6 +41,21 @@ fn search_or_empty<D: Directory + ?Sized>(dir: &mut D, req: &SearchRequest) -> R
 /// RFC 2713 attributes/classes (javaClassName, javaSerializedData, javaContainer, …).
 fn java_schema<D: Directory + ?Sized>(dir: &mut D, schema_nc: &str) -> Result<Vec<String>> {
     let req = SearchRequest::new(schema_nc, Scope::OneLevel, "(lDAPDisplayName=java*)", &["lDAPDisplayName"]);
+    let mut names = Vec::new();
+    for e in search_or_empty(dir, &req)? {
+        if let Some(n) = e.first_str("lDAPDisplayName")? {
+            names.push(n.to_owned());
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+// shortcut: only direct subclasses of `container` with their own possSuperiors, follow the
+// class chain if an indirect one ever matters.
+fn container_classes<D: Directory + ?Sized>(dir: &mut D, schema_nc: &str) -> Result<Vec<String>> {
+    let filter = "(&(objectClass=classSchema)(subClassOf=container)(|(possSuperiors=computer)(possSuperiors=user)))";
+    let req = SearchRequest::new(schema_nc, Scope::OneLevel, filter, &["lDAPDisplayName"]);
     let mut names = Vec::new();
     for e in search_or_empty(dir, &req)? {
         if let Some(n) = e.first_str("lDAPDisplayName")? {
