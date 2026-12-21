@@ -3,6 +3,7 @@
 
 pub mod bytes;
 pub mod flags;
+pub mod misc;
 pub mod pki;
 pub mod sd;
 pub mod sid;
@@ -53,6 +54,9 @@ pub struct Snapshot {
     /// GPOs from CN=Policies,CN=System; None = not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_policy: Option<GroupPolicy>,
+    /// Small facts for DOM-027..030, PRIV-013.
+    #[serde(default)]
+    pub misc: misc::MiscInfo,
     /// Non-fatal collection problems (missing rights, unreadable containers).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -424,6 +428,7 @@ mod tests {
             pki: None,
             sysvol: None,
             group_policy: None,
+            misc: Default::default(),
             warnings: vec!["Testwarnung".into()],
         }
     }

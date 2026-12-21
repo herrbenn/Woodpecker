@@ -1,6 +1,7 @@
 //! Collects everything once into a [`Snapshot`]. Only bulk queries; the only
 //! per-object queries are range retrieval for groups with >1500 members.
 
+mod misc;
 pub mod parse;
 pub mod sysvol;
 
@@ -156,6 +157,9 @@ pub fn collect<D: Directory + ?Sized>(
     progress("Gruppenrichtlinienobjekte und Verknüpfungen …");
     let group_policy = collect_gpos(dir, domain_dn, &mut warnings);
 
+    progress("Smartcard-Rotation, SYSVOL-Replikation, Java-Schema, Anzeigespezifizierer …");
+    let misc = misc::collect_misc(dir, root, &mut warnings);
+
     Ok(Snapshot {
         format_version: SNAPSHOT_FORMAT_VERSION,
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -195,6 +199,7 @@ pub fn collect<D: Directory + ?Sized>(
         pki,
         sysvol: None,
         group_policy,
+        misc,
         warnings,
     })
 }

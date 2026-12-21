@@ -13,6 +13,7 @@ pub mod gpo;
 pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
+pub mod misc;
 pub mod pki;
 pub mod privileged;
 #[cfg(test)]
@@ -236,6 +237,11 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo::GppPasswords),
         Box::new(gpo::LinkedGpoRights),
         Box::new(gpo::ScriptPasswords),
+        Box::new(misc::SmartcardPwdRotation),
+        Box::new(misc::NtfrsSysvol),
+        Box::new(misc::JavaSchema),
+        Box::new(misc::UnresolvedSidAces),
+        Box::new(misc::DisplaySpecifierMenus),
     ]
 }
 

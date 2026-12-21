@@ -26,6 +26,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | PRIV-006 | Ungewöhnliche primäre Gruppe (versteckte Mitgliedschaft, getarnte DCs) |
 | PRIV-007 | Kennwort privilegierter gMSA für nicht privilegierte Principals abrufbar |
 | PRIV-008 | Eingebautes Administratorkonto wird regelmäßig verwendet |
+| PRIV-013 | Admin-Kontextmenü (DisplaySpecifier) zeigt außerhalb von SYSVOL |
 | KRB-001 | Privilegierte Benutzerkonten mit SPN |
 | KRB-002 | Nicht privilegierte Benutzerkonten mit SPN |
 | KRB-003 | Konten ohne Kerberos-Vorauthentifizierung |
@@ -55,6 +56,10 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-009 | Anonyme LDAP-Abfragen (dSHeuristics) |
 | DOM-010 | Letzte AD-Sicherung (dSASignature) |
 | DOM-011 | Domain Controller mit veraltetem Computerkennwort |
+| DOM-027 | Kennwortrotation für Smartcard-Konten (msDS-ExpirePasswordsOnSmartCardOnlyAccounts) |
+| DOM-028 | SYSVOL-Replikation noch per NTFRS |
+| DOM-029 | Java-Schemaerweiterung (RFC 2713) |
+| DOM-030 | Berechtigungen für nicht auflösbare SIDs (Domäne, AdminSDHolder, GPOs) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
