@@ -10,6 +10,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use super::sysvol_policy::{self, POLICY_FILES};
+
 use crate::model::{GppPassword, PolData, PolicySetting, PrivilegeRight, ScriptHint, SecuritySetting, Sysvol};
 
 /// User rights that give (near) full control when granted to the wrong principals.
@@ -68,17 +70,24 @@ pub fn scan(domain_root: &Path) -> io::Result<Sysvol> {
         let text = String::from_utf8_lossy(bytes);
         if name == REGISTRY_POL {
             pol_file(out, &policies, path, bytes);
+        } else if POLICY_FILES.contains(&name) {
+            // GptTmpl.inf feeds both parsers (GPO-004/005 and GPO-013..018).
+            if name == SECURITY_TEMPLATE {
+                security_file(out, &policies, path, bytes);
+            }
+            sysvol_policy::policy_file(out, &rel(&policies, path), name, bytes);
         } else if GPP_FILES.contains(&name) {
+            if name == "groups.xml" {
+                sysvol_policy::groups_xml(out, &rel(&policies, path), &text);
+            }
             gpp_file(out, &policies, path, &text);
-        } else if name == SECURITY_TEMPLATE {
-            security_file(out, &policies, path, bytes);
         } else {
             script_file(out, domain_root, path, &text);
         }
     })?;
     // scripts may be missing (no logon scripts); that is not an error.
     let _ = walk(&domain_root.join("scripts"), &mut out, |out, path, name, bytes| {
-        if !GPP_FILES.contains(&name) && name != REGISTRY_POL {
+        if !GPP_FILES.contains(&name) && !POLICY_FILES.contains(&name) && name != REGISTRY_POL {
             script_file(out, domain_root, path, &String::from_utf8_lossy(bytes));
         }
     });
@@ -115,7 +124,7 @@ fn walk(root: &Path, out: &mut Sysvol, mut handle: impl FnMut(&mut Sysvol, &Path
             }
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let is_script = name.rsplit_once('.').is_some_and(|(_, ext)| SCRIPT_EXTENSIONS.contains(&ext));
-            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || name == SECURITY_TEMPLATE || name == REGISTRY_POL || is_script) {
+            if !ft.is_file() || !(GPP_FILES.contains(&name.as_str()) || POLICY_FILES.contains(&name.as_str()) || name == REGISTRY_POL || is_script) {
                 continue;
             }
             let content = match entry.metadata() {
@@ -428,6 +437,7 @@ mod tests {
         let got: Vec<_> = s.security_settings.iter().map(|x| (x.gpo.as_str(), x.name.as_str(), x.value)).collect();
         assert_eq!(got, vec![("{AAAA}", "LmCompatibilityLevel", 1), ("{AAAA}", "NoLMHash", 0)]);
         assert_eq!(s.privilege_rights.len(), 1);
+        assert_eq!(s.gpo_settings.len(), 1, "GPO-013..018 parser must see GptTmpl.inf too");
         assert_eq!(s.privilege_rights[0].principals, vec!["S-1-5-32-544", "S-1-5-21-1-2-3-1104"]);
     }
 

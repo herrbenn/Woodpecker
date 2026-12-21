@@ -5,6 +5,7 @@ pub mod dns;
 mod misc;
 pub mod parse;
 pub mod sysvol;
+pub mod sysvol_policy;
 
 use crate::error::{AdqError, Result};
 use crate::ldap::entry::RangedChunk;

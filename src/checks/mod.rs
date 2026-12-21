@@ -13,6 +13,7 @@ pub mod dns;
 pub mod domain;
 pub mod gpo;
 pub mod gpo_pol;
+pub mod gpo_policy;
 pub mod hardening;
 pub mod hygiene;
 pub mod kerberos;
@@ -285,6 +286,12 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo_pol::HardenedPaths),
         Box::new(gpo_pol::DefenderDisabled),
         Box::new(gpo_pol::InsecureGuestLogons),
+        Box::new(gpo_policy::DcAuditPolicy),
+        Box::new(gpo_policy::RefusePasswordChange),
+        Box::new(gpo_policy::NetSessionHardening),
+        Box::new(gpo_policy::BroadGroupMembers),
+        Box::new(gpo_policy::BroadPrivileges),
+        Box::new(gpo_policy::ScriptExtensions),
     ]
 }
 
