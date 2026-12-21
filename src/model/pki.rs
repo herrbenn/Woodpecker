@@ -46,6 +46,9 @@ pub struct Pki {
     /// Authorities, AIA). None = not read (older snapshot or no access).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_certs: Option<Vec<CaCert>>,
+    /// cACertificate values that could not be parsed.
+    #[serde(default)]
+    pub ca_certs_unreadable: u32,
 }
 
 /// One CA certificate; only derived facts, never the raw certificate.

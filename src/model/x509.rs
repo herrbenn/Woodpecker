@@ -102,6 +102,23 @@ fn time(d: &[u8]) -> Option<i64> {
     }
 }
 
+/// RSASSA-PSS-params (RFC 4055): hashAlgorithm is [0]; if absent it is SHA-1.
+fn pss_hash(params: &[u8]) -> &'static str {
+    let Some((seq, _)) = expect(params, 0x30) else {
+        return if params.is_empty() { "SHA-1" } else { "unbekannt" };
+    };
+    let Some((0xA0, explicit, _)) = tlv(seq) else { return "SHA-1" };
+    let Some((o, _)) = expect(explicit, 0x30).and_then(|(alg, _)| expect(alg, 0x06)) else {
+        return "unbekannt";
+    };
+    match oid(o).as_str() {
+        "1.3.14.3.2.26" => "SHA-1",
+        "1.2.840.113549.2.5" => "MD5",
+        h if h.starts_with("2.16.840.1.101.3.4.2.") => "SHA-2",
+        _ => "unbekannt",
+    }
+}
+
 fn hash_of(sig_oid: &str) -> &'static str {
     match sig_oid {
         "1.2.840.113549.1.1.2" => "MD2",
@@ -109,8 +126,7 @@ fn hash_of(sig_oid: &str) -> &'static str {
         "1.2.840.113549.1.1.4" | "1.3.14.3.2.3" => "MD5",
         "1.3.14.3.2.13" | "1.3.14.3.2.15" => "SHA-0",
         "1.2.840.113549.1.1.5" | "1.3.14.3.2.29" | "1.3.14.3.2.27" | "1.2.840.10040.4.3" | "1.2.840.10045.4.1" => "SHA-1",
-        "1.2.840.113549.1.1.10"
-        | "1.2.840.113549.1.1.11"
+        "1.2.840.113549.1.1.11"
         | "1.2.840.113549.1.1.12"
         | "1.2.840.113549.1.1.13"
         | "1.2.840.113549.1.1.14"
@@ -143,8 +159,10 @@ pub fn parse(der: &[u8]) -> Option<CertFacts> {
     // The outer signatureAlgorithm is the one that was actually signed with.
     let (_, after_tbs) = expect(cert, 0x30)?;
     let (sig_alg, _) = expect(after_tbs, 0x30)?;
-    let (sig_o, _) = expect(sig_alg, 0x06)?;
+    let (sig_o, sig_params) = expect(sig_alg, 0x06)?;
     let sig_oid = oid(sig_o);
+    // RSASSA-PSS names its hash in the parameters, not in the OID.
+    let sig_hash = if sig_oid == "1.2.840.113549.1.1.10" { pss_hash(sig_params) } else { hash_of(&sig_oid) };
 
     let (_, _, after_nb) = tlv(validity)?;
     let not_after = time(after_nb);
@@ -177,7 +195,7 @@ pub fn parse(der: &[u8]) -> Option<CertFacts> {
         key_alg,
         key_bits,
         exponent,
-        sig_hash: hash_of(&sig_oid).to_owned(),
+        sig_hash: sig_hash.to_owned(),
         sig_oid,
         not_after,
         self_signed: issuer == subject,
@@ -187,7 +205,7 @@ pub fn parse(der: &[u8]) -> Option<CertFacts> {
 /// Hand-built DER for tests (also used by the collector/check tests).
 #[cfg(test)]
 pub mod fixture {
-    fn tlv(tag: u8, c: &[u8]) -> Vec<u8> {
+    pub fn tlv(tag: u8, c: &[u8]) -> Vec<u8> {
         let mut v = vec![tag];
         if c.len() < 0x80 {
             v.push(c.len() as u8);
@@ -240,6 +258,17 @@ pub mod fixture {
 mod tests {
     use super::fixture::*;
     use super::*;
+
+    #[test]
+    fn pss_hash_comes_from_parameters() {
+        use super::fixture::tlv;
+        let alg = |o: &[u8]| tlv(0x30, &tlv(0x06, o));
+        let sha256 = tlv(0x30, &tlv(0xA0, &alg(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01])));
+        assert_eq!(super::pss_hash(&sha256), "SHA-2");
+        assert_eq!(super::pss_hash(&tlv(0x30, &[])), "SHA-1");
+        assert_eq!(super::pss_hash(&[]), "SHA-1");
+        assert_eq!(super::pss_hash(&[0x05, 0x00]), "unbekannt");
+    }
 
     #[test]
     fn parses_rsa_root() {

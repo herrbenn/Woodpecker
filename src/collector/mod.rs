@@ -542,7 +542,7 @@ fn collect_pki<D: Directory + ?Sized>(dir: &mut D, config_nc: &str, warnings: &m
             None
         }
     };
-    pki.ca_certs = collect_ca_certs(dir, &pks, warnings);
+    (pki.ca_certs, pki.ca_certs_unreadable) = collect_ca_certs(dir, &pks, warnings);
     pki.ntauth_sd = read_sd(dir, &format!("CN=NTAuthCertificates,{pks}"), warnings);
     pki.templates_container_sd = read_sd(dir, &templates_dn, warnings);
     Some(pki)
@@ -551,7 +551,8 @@ fn collect_pki<D: Directory + ?Sized>(dir: &mut D, config_nc: &str, warnings: &m
 /// cACertificate of enterprise CAs, root CAs and AIA (intermediates), reduced
 /// to derived facts. A container that cannot be read → warning and None
 /// (checks n/a); unparseable certificates are skipped with a warning.
-fn collect_ca_certs<D: Directory + ?Sized>(dir: &mut D, pks: &str, warnings: &mut Vec<String>) -> Option<Vec<CaCert>> {
+fn collect_ca_certs<D: Directory + ?Sized>(dir: &mut D, pks: &str, warnings: &mut Vec<String>) -> (Option<Vec<CaCert>>, u32) {
+    let mut unreadable = 0;
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for container in ["Enrollment Services", "Certification Authorities", "AIA"] {
@@ -566,7 +567,7 @@ fn collect_ca_certs<D: Directory + ?Sized>(dir: &mut D, pks: &str, warnings: &mu
             Err(AdqError::NoSuchObject(_)) => continue,
             Err(e) => {
                 warnings.push(format!("CA-Zertifikate ({container}) nicht lesbar: {e}"));
-                return None;
+                return (None, unreadable);
             }
         };
         for e in &entries {
@@ -587,12 +588,15 @@ fn collect_ca_certs<D: Directory + ?Sized>(dir: &mut D, pks: &str, warnings: &mu
                         sig_oid: f.sig_oid,
                         not_after: f.not_after,
                     }),
-                    None => warnings.push(format!("CA-Zertifikat in {} nicht lesbar (kein gültiges X.509).", e.dn)),
+                    None => {
+                        unreadable += 1;
+                        warnings.push(format!("CA-Zertifikat in {} nicht lesbar (kein gültiges X.509).", e.dn));
+                    }
                 }
             }
         }
     }
-    Some(out)
+    (Some(out), unreadable)
 }
 
 /// GPO objects with owner + DACL and the links on the domain root and on

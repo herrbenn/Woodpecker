@@ -39,6 +39,10 @@ fn insecure_outcome(ctx: &Context<'_>, core: bool, severity: Severity) -> Outcom
         .map(|z| AffectedObject::new(z.name.clone(), z.dn.clone(), "Dynamische Updates: nicht sicher und sicher (nicht authentifizierte Updates erlaubt)"))
         .collect();
     if affected.is_empty() {
+        let mut checked = zs.zones.iter().filter(|z| is_real(z) && is_core(ctx, z) == core).peekable();
+        if (core && checked.peek().is_none()) || checked.any(|z| z.allow_update.is_none()) || zs.unreadable_partitions > 0 {
+            return Outcome::NotApplicable("Einstellung für dynamische Updates nicht vollständig lesbar.".into());
+        }
         return Outcome::Pass;
     }
     Outcome::Finding {
@@ -219,7 +223,7 @@ mod tests {
 
     fn snap_with(zs: Vec<DnsZone>) -> crate::model::Snapshot {
         let mut s = base();
-        s.dns_zones = Some(DnsZones { zones: zs });
+        s.dns_zones = Some(DnsZones { zones: zs, unreadable_partitions: 0 });
         s
     }
 

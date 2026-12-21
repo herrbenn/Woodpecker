@@ -305,8 +305,8 @@ pub(super) fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut s
         }
         let mut grants: BTreeMap<Sid, (BTreeSet<&str>, bool)> = BTreeMap::new();
         // GPO owners (often delegated GPO creators) implicitly hold WriteDacl.
-        // Other targets: owners are ACL-005.
-        if t.kind == Target::Gpo
+        // DNS zone owners likewise. Other targets: owners are ACL-005.
+        if matches!(t.kind, Target::Gpo | Target::DnsZone)
             && let Some(o) = sd.owner.as_ref().filter(|o| !p.is_tier0(o))
         {
             grants.entry(o.clone()).or_default().0.insert("Besitzer");

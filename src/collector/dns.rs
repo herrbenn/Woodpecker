@@ -4,7 +4,7 @@ use super::{ATTR_SD, Directory, RawEntry, Scope, SearchRequest, sd_flags};
 use crate::error::{AdqError, Result};
 use crate::model::{Bytes, DnsZone, DnsZones};
 
-const ATTRS: &[&str] = &["cn", "dNSProperty", ATTR_SD];
+const ATTRS: &[&str] = &["dc", "name", "dNSProperty", ATTR_SD];
 /// MS-DNSP 2.3.2.1.1: DSPROPERTY_ZONE_ALLOW_UPDATE.
 const PROP_ALLOW_UPDATE: u32 = 2;
 
@@ -19,10 +19,17 @@ pub fn allow_update(values: &[Vec<u8>]) -> Option<u8> {
 }
 
 pub fn parse_zone(e: &RawEntry) -> Result<DnsZone> {
-    let name = e
-        .first_str("cn")?
-        .ok_or_else(|| AdqError::missing(&e.dn, "cn"))?
-        .to_owned();
+    // dnsZone names live in `dc` (or `name`); the first RDN value is the fallback.
+    let name = match e.first_str("dc")?.or(e.first_str("name")?) {
+        Some(n) => n.to_owned(),
+        None => e
+            .dn
+            .split(',')
+            .next()
+            .and_then(|rdn| rdn.split_once('='))
+            .map(|(_, v)| v.to_owned())
+            .ok_or_else(|| AdqError::missing(&e.dn, "dc"))?,
+    };
     Ok(DnsZone {
         name,
         dn: e.dn.clone(),
@@ -51,7 +58,10 @@ pub fn collect<D: Directory + ?Sized>(dir: &mut D, bases: &[String], warnings: &
                 }
             }
             Err(AdqError::NoSuchObject(_)) => {}
-            Err(e) => warnings.push(format!("DNS-Zonen in {base} nicht lesbar: {e}")),
+            Err(e) => {
+                out.unreadable_partitions += 1;
+                warnings.push(format!("DNS-Zonen in {base} nicht lesbar: {e}"));
+            }
         }
     }
     if !any {

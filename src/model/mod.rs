@@ -145,11 +145,14 @@ pub struct OrgUnit {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct DnsZones {
     pub zones: Vec<DnsZone>,
+    /// Partitions that exist but could not be read.
+    #[serde(default)]
+    pub unreadable_partitions: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DnsZone {
-    /// cn, e.g. "corp.example" or "_msdcs.corp.example"
+    /// dc attribute, e.g. "corp.example" or "_msdcs.corp.example"
     pub name: String,
     pub dn: String,
     /// DSPROPERTY_ZONE_ALLOW_UPDATE: 0 = none, 1 = nonsecure and secure, 2 = secure only.

@@ -36,6 +36,10 @@ fn cert_check(ctx: &Context<'_>, noun: &str, judge: fn(&CaCert) -> Option<(Sever
         ));
     }
     if affected.is_empty() {
+        // "Passed" needs every CA certificate to have been judged.
+        if certs.is_empty() || pki.ca_certs_unreadable > 0 {
+            return Outcome::NotApplicable("CA-Zertifikate fehlen oder waren nicht lesbar.".into());
+        }
         return Outcome::Pass;
     }
     Outcome::Finding {

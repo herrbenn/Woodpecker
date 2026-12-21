@@ -504,6 +504,7 @@ mod tests {
             templates_container_sd: None,
             oid_group_links: Some(vec![]),
             ca_certs: None,
+            ca_certs_unreadable: 0,
         });
         snap
     }
