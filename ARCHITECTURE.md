@@ -119,7 +119,7 @@ ANSSI-Referenzen in den Checks (bitte gegen die aktuelle ANSSI-Liste prüfen): `
 Weitere ANSSI-IDs habe ich bewusst weggelassen, weil ich mir bei der genauen Bezeichnung nicht sicher bin.
 
 Schweregrad-Regeln M2 (eigene Festlegung, anpassbar): Operator-Gruppen/Schema Admins nicht leer → Mittel;
-> 5 aktive Domain Admins → Mittel, > 10 → Hoch; krbtgt > 180 Tage → Mittel, > 540 Tage → Hoch;
+> 5 aktive Domain Admins → Mittel, > 10 → Hoch; krbtgt > 365 Tage → Mittel, > 730 Tage → Hoch;
 AS-REP oder PASSWD_NOTREQD bei privilegiertem Konto → eine Stufe höher. Score je Kategorie:
 100 − (Kritisch 40, Hoch 20, Mittel 10, Niedrig 3, Info 0) je Befund, minimal 0.
 

@@ -315,7 +315,7 @@ static PRIV_005: CheckMeta = CheckMeta {
                 fälschen (Golden Ticket). Wurde der Schlüssel jemals kompromittiert (z. B. durch \
                 ein NTDS.dit-Backup oder DCSync), bleibt die Domäne bis zum zweimaligen \
                 Kennwortwechsel angreifbar.",
-    recommendation: "krbtgt-Kennwort regelmäßig (z. B. alle 180 Tage) zweimal zurücksetzen, mit \
+    recommendation: "krbtgt-Kennwort einmal im Jahr zweimal zurücksetzen, mit \
                      mindestens 10 Stunden Abstand bzw. nach vollständiger Replikation (Microsoft-\
                      Skript New-KrbtgtKeys.ps1). Gilt auch für RODC-Konten krbtgt_<Nummer>.",
     references: &[REF_KRBTGT, "ANSSI: vuln1_krbtgt"],
@@ -342,7 +342,7 @@ impl Check for KrbtgtPasswordAge {
             if age.is_some_and(|d| d <= max_age) {
                 continue;
             }
-            if age.is_none_or(|d| d > 3 * max_age) {
+            if age.is_none_or(|d| d > 2 * max_age) {
                 severity = Severity::High;
             }
             affected.push(AffectedObject::account(a, pwd_age_text(ctx, a)));
@@ -677,7 +677,9 @@ mod tests {
         let mut snap = base();
         assert_eq!(run(&KrbtgtPasswordAge, &snap), Outcome::Pass);
         let k = idx(&snap, "krbtgt");
-        snap.accounts[k].pwd_last_set = Some(days_ago(200));
+        snap.accounts[k].pwd_last_set = Some(days_ago(365));
+        assert_eq!(run(&KrbtgtPasswordAge, &snap), Outcome::Pass);
+        snap.accounts[k].pwd_last_set = Some(days_ago(400));
         assert_eq!(finding(run(&KrbtgtPasswordAge, &snap)).0, Severity::Medium);
         snap.accounts[k].pwd_last_set = Some(days_ago(2000));
         let mut rodc = user("krbtgt_12345", 1800);

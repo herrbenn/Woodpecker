@@ -39,7 +39,7 @@ impl Default for Thresholds {
             inactive_days: 90,
             replication_slack_days: 14,
             privileged_password_max_age_days: 365,
-            krbtgt_password_max_age_days: 180,
+            krbtgt_password_max_age_days: 365,
             backup_max_age_days: 7,
             privileged_accounts_warn: 50,
             privileged_accounts_high: 100,
