@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::accounts::{inactive_detail, inactive_limit};
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
 use crate::model::sd::{Ace, Guid, SecurityDescriptor, rights as r};
 use crate::model::sid::well_known as wk;
@@ -399,6 +400,14 @@ fn default_replicator(ctx: &Context<'_>, sid: &Sid) -> bool {
         || forest_rid(&ctx.forest_domain_sids(), sid, &[498, 519])
 }
 
+/// Server name from the description Entra Connect gives its account
+/// ("… running on computer SRV01 configured to synchronize to tenant …").
+fn sync_server(description: &str) -> Option<&str> {
+    let mut words = description.split_whitespace();
+    words.find(|w| w.eq_ignore_ascii_case("computer"))?;
+    words.next().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty())
+}
+
 impl Check for DcSync {
     fn meta(&self) -> &'static CheckMeta {
         &ACL_001
@@ -446,6 +455,16 @@ impl Check for DcSync {
             };
             if name.to_ascii_uppercase().starts_with("MSOL_") {
                 detail.push_str("; vermutlich Entra-Connect-Synchronisationskonto");
+                let account = ctx.accounts().find(|(_, a)| a.sid == *sid);
+                if let Some(server) = account.and_then(|(_, a)| sync_server(a.description.as_deref()?)) {
+                    let known = ctx.accounts().any(|(_, a)| a.sam.eq_ignore_ascii_case(&format!("{server}$")));
+                    detail.push_str(&format!("; Sync-Server {server}{}", if known { "" } else { " nicht (mehr) in dieser Domäne" }));
+                }
+            }
+            if let Some((_, a)) = ctx.accounts().find(|(_, a)| a.sid == *sid)
+                && let Some(idle) = inactive_detail(ctx, a, inactive_limit(ctx))
+            {
+                detail = format!("{detail}; {idle}, vermutlich nicht mehr benötigt");
             }
             affected.push(AffectedObject::new(name, sid.to_string(), detail));
         }
@@ -725,6 +744,18 @@ mod tests {
         assert_eq!(aff.len(), 1);
         assert_eq!(aff[0].name, "MSOL_abc123");
         assert!(aff[0].detail.contains("Entra"));
+        assert!(!aff[0].detail.contains("letzte Aktivität"));
+        let i = snap.accounts.iter().position(|a| a.sid == ms).unwrap();
+        snap.accounts[i].last_logon_timestamp = Some(days_ago(1183));
+        let (_, aff) = finding(run(&DcSync, &snap));
+        assert!(aff[0].detail.contains("letzte Aktivität vor 1183 Tagen"));
+        assert!(!aff[0].detail.contains("Sync-Server"));
+        snap.accounts[i].description = Some("Account created by … running on computer 'SRVOLD' configured to synchronize to tenant x.".into());
+        let (_, aff) = finding(run(&DcSync, &snap));
+        assert!(aff[0].detail.contains("Sync-Server SRVOLD nicht (mehr) in dieser Domäne"));
+        snap.accounts.push(computer("SRVOLD", 2003));
+        let (_, aff) = finding(run(&DcSync, &snap));
+        assert!(aff[0].detail.contains("Sync-Server SRVOLD;"));
     }
 
     #[test]

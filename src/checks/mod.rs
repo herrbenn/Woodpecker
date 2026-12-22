@@ -316,6 +316,8 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo_pol::ScriptHostFirewall),
         Box::new(gpo_pol::RemoteDesktopLimits),
         Box::new(gpo_pol::ClientArmoring),
+        Box::new(gpo::LdapChannelBinding),
+        Box::new(misc::UnauthenticatedBind),
         Box::new(services::DnsAdmins),
         Box::new(services::HttpEnrollment),
         Box::new(services::DuplicateSpns),

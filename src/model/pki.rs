@@ -74,6 +74,25 @@ pub struct CaCert {
     pub not_after: Option<i64>,
 }
 
+impl CaCert {
+    /// None if `der` is not a readable certificate.
+    pub fn from_der(der: &[u8], source: &str, dn: &str) -> Option<Self> {
+        let f = super::x509::parse(der)?;
+        Some(Self {
+            source: source.to_owned(),
+            dn: dn.to_owned(),
+            subject_cn: f.subject_cn,
+            is_root: f.self_signed,
+            key_alg: f.key_alg,
+            key_bits: f.key_bits,
+            exponent: f.exponent,
+            sig_hash: f.sig_hash,
+            sig_oid: f.sig_oid,
+            not_after: f.not_after,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OidGroupLink {
     /// msPKI-Cert-Template-OID

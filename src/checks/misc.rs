@@ -74,6 +74,46 @@ impl Check for SmartcardPwdRotation {
     }
 }
 
+// ---------------------------------------------------------------- DOM-037
+
+pub struct UnauthenticatedBind;
+
+static DOM_037: CheckMeta = CheckMeta {
+    id: "DOM-037",
+    title: "LDAP-Anmeldung ohne Kennwort wird nicht abgelehnt (DenyUnauthenticatedBind)",
+    category: Category::DomainConfiguration,
+    rationale: "Ein Simple Bind mit Benutzername und leerem Kennwort gilt in LDAP als anonyme \
+                Anmeldung und meldet Erfolg. Anwendungen, die nur den Erfolg des Binds prüfen, \
+                lassen damit jeden ohne Kennwort hinein. Domain Controller ab Windows Server 2019 \
+                können solche Anmeldungen ablehnen.",
+    recommendation: "Bei msDS-Other-Settings am Objekt CN=Directory Service,CN=Windows NT,\
+                     CN=Services in der Konfigurationspartition den Wert DenyUnauthenticatedBind=1 \
+                     ergänzen (vorhandene Werte behalten). Vorher Anwendungen mit LDAP-Anbindung testen.",
+    references: &["https://learn.microsoft.com/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99"],
+};
+
+impl Check for UnauthenticatedBind {
+    fn meta(&self) -> &'static CheckMeta {
+        &DOM_037
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        match ctx.snap.misc.deny_unauthenticated_bind {
+            None => Outcome::NotApplicable("Attribut nicht erfasst (älterer Snapshot oder nicht lesbar).".into()),
+            Some(true) => Outcome::Pass,
+            Some(false) => Outcome::Finding {
+                severity: Severity::Info,
+                summary: "Domain Controller lehnen LDAP-Anmeldungen mit leerem Kennwort nicht ab.".into(),
+                affected: vec![AffectedObject::new(
+                    "msDS-Other-Settings",
+                    format!("CN=Directory Service,CN=Windows NT,CN=Services,{}", ctx.snap.forest.configuration_dn),
+                    "DenyUnauthenticatedBind=1 fehlt",
+                )],
+            },
+        }
+    }
+}
+
 // ---------------------------------------------------------------- DOM-028
 
 pub struct NtfrsSysvol;
@@ -332,6 +372,16 @@ mod tests {
         snap.misc.smartcard_pwd_rotation = Some(false);
         snap.domain.functional_level = Some(6);
         assert!(matches!(run(&SmartcardPwdRotation, &snap), Outcome::NotApplicable(_)));
+    }
+
+    #[test]
+    fn unauthenticated_bind() {
+        let mut snap = base();
+        assert!(matches!(run(&UnauthenticatedBind, &snap), Outcome::NotApplicable(_)));
+        snap.misc.deny_unauthenticated_bind = Some(false);
+        assert!(matches!(run(&UnauthenticatedBind, &snap), Outcome::Finding { severity: Severity::Info, .. }));
+        snap.misc.deny_unauthenticated_bind = Some(true);
+        assert_eq!(run(&UnauthenticatedBind, &snap), Outcome::Pass);
     }
 
     #[test]

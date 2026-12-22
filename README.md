@@ -54,7 +54,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | HYG-010 | Kennwort-Attribute gesetzt (userPassword, unixUserPassword, msSFU30Password) |
 | HYG-011 | Smartcard-pflichtige Konten mit altem Kennwort-Hash |
 | HYG-013 | Aktivierte Benutzer mit nie geändertem Initialkennwort (pwdLastSet = 0, älter als 30 Tage) |
-| HYG-012 | Entra-SSO-Konto AZUREADSSOACC$ mit Kennwort älter als 30 Tage |
+| HYG-012 | Entra-SSO-Konto AZUREADSSOACC$ mit Kennwort älter als 30 Tage oder ohne AES |
 | HYG-014 | Computerkonten ohne Kennwortwechsel (>45 / >90 Tage) |
 | HYG-015 | Replikationskonflikt-Objekte (CNF) und Duplikate |
 | HYG-016 | Konten ohne AES-Kerberos-Schlüssel |
@@ -101,6 +101,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | DOM-034 | Schema-Klassen erlauben beliebige Unterobjekte unter Computern/Benutzern |
 | DOM-035 | Domain-Controller-Adressen ohne passendes Subnetz |
 | DOM-036 | Keine Kennwortrichtlinie mit 20 Zeichen für Dienstkonten |
+| DOM-037 | LDAP-Anmeldung ohne Kennwort wird nicht abgelehnt (DenyUnauthenticatedBind) |
 | ACL-001 | DCSync-Rechte für nicht standardmäßige Principals |
 | ACL-002 | Gefährliche Rechte auf dem Domänenobjekt |
 | ACL-003 | Gefährliche Rechte auf AdminSDHolder |
@@ -145,6 +146,7 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-023 | Skript-Programme (wscript, mshta, …) ohne ausgehende Firewall-Blockierregel |
 | GPO-024 | Remotedesktop ohne Zeitlimits oder mit Druckerumleitung |
 | GPO-025 | Kerberos-Armoring (FAST) auf den Clients nicht aktiviert |
+| GPO-026 | LDAP Channel Binding auf den Domain Controllern nicht per GPO aktiviert |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.

@@ -143,6 +143,67 @@ impl Check for UnsafeSecurityOptions {
     }
 }
 
+// ---------------------------------------------------------------- GPO-026
+
+pub struct LdapChannelBinding;
+
+static GPO_026: CheckMeta = CheckMeta {
+    id: "GPO-026",
+    title: "LDAP Channel Binding auf den Domain Controllern nicht per GPO aktiviert",
+    category: Category::GroupPolicy,
+    rationale: "LDAPS schützt nicht vor Relay: Ohne Channel Binding lässt sich eine abgefangene \
+                NTLM-Anmeldung an LDAPS eines DC weiterleiten, auch wenn LDAP-Signierung \
+                erzwungen ist. Ausgewertet wird die Gruppenrichtlinie, nicht das Verhalten der DCs; \
+                ein nur lokal in der Registry gesetzter Wert ist nicht sichtbar.",
+    recommendation: "In der Default Domain Controllers Policy „Domänencontroller: Anforderungen an \
+                     das LDAP-Serverkanal-Bindungstoken“ auf „Wenn unterstützt“, später „Immer“ \
+                     setzen. Vorher die Ereignisse 3039 und 3040 im Protokoll „Directory Service“ \
+                     auf inkompatible Clients prüfen.",
+    references: &["https://support.microsoft.com/topic/2020-2023-and-2024-ldap-channel-binding-and-ldap-signing-requirements-for-windows-kb4520412-ef185fb8-00f7-167d-744c-f299a66fc00a"],
+};
+
+impl Check for LdapChannelBinding {
+    fn meta(&self) -> &'static CheckMeta {
+        &GPO_026
+    }
+
+    fn run(&self, ctx: &Context<'_>) -> Outcome {
+        let (Some(s), Some(gp)) = (&ctx.snap.sysvol, &ctx.snap.group_policy) else {
+            return Outcome::NotApplicable("SYSVOL oder GPO-Objekte nicht gelesen.".into());
+        };
+        if !s.client_policies {
+            return Outcome::NotApplicable("Einstellung nicht erfasst (Snapshot aus Version 0.3.1 oder älter).".into());
+        }
+        let set_by = |links: &[String]| -> Vec<_> {
+            s.security_settings
+                .iter()
+                .filter(|x| x.name == "LdapEnforceChannelBinding" && links.iter().any(|g| g.eq_ignore_ascii_case(&x.gpo)))
+                .collect()
+        };
+        // Links on the Domain Controllers OU win over links on the domain.
+        let mut settings = set_by(&gp.dc_ou_links);
+        if settings.is_empty() {
+            settings = set_by(&gp.domain_links);
+        }
+        let mut affected: Vec<_> = settings
+            .iter()
+            .filter(|x| x.value == 0)
+            .map(|x| AffectedObject::new(gpo_label(ctx, &x.gpo), x.gpo.clone(), "LdapEnforceChannelBinding = 0: ausdrücklich abgeschaltet"))
+            .collect();
+        if settings.is_empty() {
+            affected.push(AffectedObject::new("Domain Controllers", "", "LdapEnforceChannelBinding wird von keiner verknüpften GPO gesetzt"));
+        }
+        if affected.is_empty() {
+            return pass_unless_incomplete(ctx);
+        }
+        Outcome::Finding {
+            severity: Severity::Medium,
+            summary: "LDAP Channel Binding wird auf den Domain Controllern nicht per GPO aktiviert.".into(),
+            affected,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- GPO-005
 
 pub struct RiskyUserRights;
@@ -417,6 +478,26 @@ mod tests {
             panic!("Fund erwartet")
         };
         assert_eq!((severity, affected.len()), (Severity::High, 2));
+    }
+
+    #[test]
+    fn ldap_channel_binding() {
+        use crate::model::{GroupPolicy, SecuritySetting};
+        let t = Thresholds::default();
+        let set = |gpo: &str, value| SecuritySetting { gpo: gpo.into(), name: "LdapEnforceChannelBinding".into(), value };
+        let mut snap = base();
+        snap.group_policy = Some(GroupPolicy { domain_links: vec!["{D}".into()], dc_ou_links: vec!["{A}".into()], ..Default::default() });
+        snap.sysvol = Some(Sysvol::default()); // old snapshot
+        assert!(matches!(LdapChannelBinding.run(&Context::new(&snap, &t)), Outcome::NotApplicable(_)));
+        let mut with = |settings| {
+            snap.sysvol = Some(Sysvol { client_policies: true, security_settings: settings, ..Default::default() });
+            LdapChannelBinding.run(&Context::new(&snap, &t))
+        };
+        assert!(matches!(with(vec![]), Outcome::Finding { severity: Severity::Medium, .. }));
+        assert!(matches!(with(vec![set("{X}", 2)]), Outcome::Finding { .. })); // not linked
+        assert!(matches!(with(vec![set("{a}", 0), set("{D}", 2)]), Outcome::Finding { .. })); // DC OU wins
+        assert_eq!(with(vec![set("{a}", 1), set("{D}", 0)]), Outcome::Pass);
+        assert_eq!(with(vec![set("{D}", 2)]), Outcome::Pass);
     }
 
     #[test]

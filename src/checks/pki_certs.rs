@@ -16,15 +16,12 @@ const YEAR_2030: i64 = 1_893_456_000;
 /// certificate is no longer trusted; shortcut: they are skipped silently).
 /// `judge` returns severity and a detail text for a weak certificate.
 fn cert_check(ctx: &Context<'_>, noun: &str, judge: fn(&CaCert) -> Option<(Severity, String)>) -> Outcome {
-    let Some(pki) = ctx.snap.pki.as_ref().filter(|p| !p.authorities.is_empty()) else {
-        return Outcome::NotApplicable("Keine Enterprise-Zertifizierungsstelle erfasst.".into());
-    };
-    let Some(certs) = pki.ca_certs.as_ref() else {
-        return Outcome::NotApplicable("CA-Zertifikate nicht erfasst (älterer Snapshot oder fehlende Leserechte).".into());
-    };
+    let pki = ctx.snap.pki.as_ref().filter(|p| !p.authorities.is_empty());
+    let ad_certs = pki.and_then(|p| p.ca_certs.as_ref());
+    let gpo_certs = ctx.snap.sysvol.iter().flat_map(|s| &s.ca_certs);
     let mut severity = Severity::Low;
     let mut affected = Vec::new();
-    for c in certs.iter().filter(|c| c.not_after.is_none_or(|t| t >= ctx.snap.collected_at)) {
+    for c in ad_certs.into_iter().flatten().chain(gpo_certs).filter(|c| c.not_after.is_none_or(|t| t >= ctx.snap.collected_at)) {
         let Some((s, detail)) = judge(c) else { continue };
         severity = if affected.is_empty() { s } else { severity.min(s) };
         let until = c.not_after.map_or(String::new(), |t| format!(", gültig bis {}", format_date(t)));
@@ -32,10 +29,20 @@ fn cert_check(ctx: &Context<'_>, noun: &str, judge: fn(&CaCert) -> Option<(Sever
         affected.push(AffectedObject::new(
             c.subject_cn.clone(),
             c.dn.clone(),
-            format!("{detail} ({role}, {}{until})", c.source),
+            if c.source == "GPO" {
+                format!("{detail} ({role}, verteilt per GPO {}{until})", super::gpo_pol::label(ctx, &c.dn))
+            } else {
+                format!("{detail} ({role}, {}{until})", c.source)
+            },
         ));
     }
     if affected.is_empty() {
+        let Some(pki) = pki else {
+            return Outcome::NotApplicable("Keine Enterprise-Zertifizierungsstelle erfasst.".into());
+        };
+        let Some(certs) = ad_certs else {
+            return Outcome::NotApplicable("CA-Zertifikate nicht erfasst (älterer Snapshot oder fehlende Leserechte).".into());
+        };
         // "Passed" needs every CA certificate to have been judged.
         if certs.is_empty() || pki.ca_certs_unreadable > 0 {
             return Outcome::NotApplicable("CA-Zertifikate fehlen oder waren nicht lesbar.".into());
@@ -230,6 +237,19 @@ mod tests {
         let s = snap(Some(vec![c]));
         assert_eq!(run(&WeakKeyLength, &s), Outcome::Pass);
         assert_eq!(run(&WeakSignatureHash, &s), Outcome::Pass);
+    }
+
+    #[test]
+    fn gpo_certificates_count_without_enterprise_ca() {
+        let mut c = cert(2048, true, "SHA-1", 65537);
+        (c.source, c.dn) = ("GPO".into(), "{A}".into());
+        let mut s = base();
+        s.collected_at = 1_765_965_600;
+        s.sysvol = Some(crate::model::Sysvol { ca_certs: vec![c], ..Default::default() });
+        let Outcome::Finding { affected, .. } = run(&WeakSignatureHash, &s) else { panic!("Fund erwartet") };
+        assert!(affected[0].detail.contains("GPO {A}"));
+        s.sysvol.as_mut().unwrap().ca_certs[0].not_after = Some(1_000_000_000); // expired
+        assert!(matches!(run(&WeakSignatureHash, &s), Outcome::NotApplicable(_)));
     }
 
     #[test]

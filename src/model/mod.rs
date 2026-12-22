@@ -219,9 +219,12 @@ pub struct Sysvol {
     /// (GPO folder, server) of UNC paths in script lists and GPP Files.
     #[serde(default)]
     pub unc_servers: Vec<(String, String)>,
-    /// Settings for GPO-023..025 were collected (false = snapshot from 0.3.1 or older).
+    /// Settings for GPO-023..026 were collected (false = snapshot from 0.3.1 or older).
     #[serde(default)]
     pub client_policies: bool,
+    /// Root and intermediate CA certificates distributed by GPO; `dn` = GPO folder name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ca_certs: Vec<pki::CaCert>,
 }
 
 

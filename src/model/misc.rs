@@ -43,6 +43,9 @@ pub struct MiscInfo {
     /// DNs of enabled users whose pwdLastSet changed later than their password hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faked_pwd_changes: Option<Vec<String>>,
+    /// msDS-Other-Settings of CN=Directory Service contains DenyUnauthenticatedBind=1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_unauthenticated_bind: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -27,7 +27,9 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let joined_computers = part(warnings, "mS-DS-CreatorSID", joined_computers(dir, domain_dn));
     let logon_script_servers = part(warnings, "scriptPath", logon_script_servers(dir, domain_dn));
     let faked_pwd_changes = part(warnings, "Replikationsmetadaten", faked_pwd_changes(dir, domain_dn));
+    let deny_unauthenticated_bind = part(warnings, "msDS-Other-Settings", deny_unauthenticated_bind(dir, &root.config_nc));
     MiscInfo {
+        deny_unauthenticated_bind,
         logon_script_servers,
         faked_pwd_changes,
         joined_computers,
@@ -46,6 +48,14 @@ fn smartcard_rotation<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Re
     let attr = "msDS-ExpirePasswordsOnSmartCardOnlyAccounts";
     Ok(match base_entry(dir, domain_dn, &[attr])? {
         Some(e) => e.first_bool(attr)?.unwrap_or(false),
+        None => false,
+    })
+}
+
+fn deny_unauthenticated_bind<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<bool> {
+    let dn = format!("CN=Directory Service,CN=Windows NT,CN=Services,{config_nc}");
+    Ok(match base_entry(dir, &dn, &["msDS-Other-Settings"])? {
+        Some(e) => e.strs("msDS-Other-Settings")?.iter().any(|s| s.trim().eq_ignore_ascii_case("DenyUnauthenticatedBind=1")),
         None => false,
     })
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::acl::Principals;
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
-use crate::model::flags::uac;
+use crate::model::flags::{enc_types, uac};
 use crate::model::sd::SecurityDescriptor;
 use crate::model::sid::well_known as wk;
 use crate::model::time::format_date;
@@ -754,10 +754,11 @@ pub struct AzureSsoPassword;
 
 /// Microsoft recommends rolling the Kerberos decryption key every 30 days.
 const AZURE_SSO_MAX_AGE_DAYS: i64 = 30;
+const NO_AES: &str = "kein AES in msDS-SupportedEncryptionTypes";
 
 static HYG_012: CheckMeta = CheckMeta {
     id: "HYG-012",
-    title: "Entra-SSO-Konto AZUREADSSOACC$ mit altem Kennwort",
+    title: "Entra-SSO-Konto AZUREADSSOACC$ mit altem Kennwort oder ohne AES",
     category: Category::AccountHygiene,
     rationale: "Das Computerkonto AZUREADSSOACC$ (nahtloses Single Sign-On für Entra ID) wird \
                 nicht automatisch erneuert. Sein Schlüssel erlaubt das Fälschen von \
@@ -765,6 +766,8 @@ static HYG_012: CheckMeta = CheckMeta {
                 („Silver Ticket“); je älter, desto länger nutzbar nach einem Diebstahl.",
     recommendation: "Schlüssel mit Update-AzureADSSOForest (bzw. Microsoft Entra Connect) \
                      mindestens alle 30 Tage erneuern; Vorgang planen oder automatisieren. \
+                     msDS-SupportedEncryptionTypes des Kontos auf AES256 (16) setzen und danach den \
+                     Schlüssel erneuern. \
                      Wird das SSO nicht gebraucht, Funktion und Konto entfernen.",
     references: &["https://learn.microsoft.com/de-de/entra/identity/hybrid/connect/how-to-connect-sso-faq"],
 };
@@ -779,10 +782,18 @@ impl Check for AzureSsoPassword {
             return Outcome::Pass;
         };
         let age = a.pwd_last_set.map(|t| ctx.age_days(t));
+        let no_aes = a.supported_enc_types.is_none_or(|e| e & enc_types::AES_ANY == 0);
         if age.is_some_and(|d| d <= AZURE_SSO_MAX_AGE_DAYS) {
-            return Outcome::Pass;
+            if !no_aes {
+                return Outcome::Pass;
+            }
+            return Outcome::Finding {
+                severity: Severity::Low,
+                summary: "AZUREADSSOACC$ ist nicht für AES konfiguriert.".into(),
+                affected: vec![AffectedObject::account(a, NO_AES)],
+            };
         }
-        let (severity, detail) = match (a.pwd_last_set, age) {
+        let (severity, mut detail) = match (a.pwd_last_set, age) {
             (Some(t), Some(d)) => (
                 match d {
                     ..=180 => Severity::Low,
@@ -793,6 +804,9 @@ impl Check for AzureSsoPassword {
             ),
             _ => (Severity::Medium, "Kennwort nie gesetzt".to_owned()),
         };
+        if no_aes {
+            detail = format!("{detail}; {NO_AES}");
+        }
         Outcome::Finding {
             severity,
             summary: format!("Das Kennwort von AZUREADSSOACC$ ist älter als {AZURE_SSO_MAX_AGE_DAYS} Tage."),
@@ -897,8 +911,10 @@ mod tests {
         let mut c = computer("AZUREADSSOACC", 4000);
         c.pwd_last_set = Some(days_ago(10));
         snap.accounts.push(c);
-        assert_eq!(run(&AzureSsoPassword, &snap), Outcome::Pass);
         let i = idx(&snap, "AZUREADSSOACC$");
+        assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::Low); // fresh, but no AES
+        snap.accounts[i].supported_enc_types = Some(enc_types::AES_ANY);
+        assert_eq!(run(&AzureSsoPassword, &snap), Outcome::Pass);
         snap.accounts[i].pwd_last_set = Some(days_ago(60));
         assert_eq!(sev(run(&AzureSsoPassword, &snap)), Severity::Low);
         snap.accounts[i].pwd_last_set = Some(days_ago(200));

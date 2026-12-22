@@ -12,6 +12,7 @@ use std::path::Path;
 
 use super::sysvol_policy::{self, POLICY_FILES};
 
+use crate::model::pki::CaCert;
 use crate::model::{GppPassword, PolData, PolicySetting, PrivilegeRight, ScriptHint, SecuritySetting, Sysvol};
 
 /// User rights that give (near) full control when granted to the wrong principals.
@@ -31,7 +32,7 @@ const PRIVILEGE_RIGHTS: &[&str] = &[
 /// Security template of a GPO; carries the "Security Options" registry values.
 const SECURITY_TEMPLATE: &str = "gpttmpl.inf";
 
-/// Registry values (lower case, as in GptTmpl.inf) that GPO-004 evaluates,
+/// Registry values (lower case, as in GptTmpl.inf) that GPO-004 and GPO-026 evaluate,
 /// with the short name stored in the snapshot. Everything else is ignored.
 const SECURITY_VALUES: &[(&str, &str)] = &[
     ("machine\\system\\currentcontrolset\\control\\lsa\\lmcompatibilitylevel", "LmCompatibilityLevel"),
@@ -41,6 +42,7 @@ const SECURITY_VALUES: &[(&str, &str)] = &[
     ("machine\\system\\currentcontrolset\\control\\lsa\\everyoneincludesanonymous", "EveryoneIncludesAnonymous"),
     ("machine\\system\\currentcontrolset\\services\\lanmanserver\\parameters\\requiresecuritysignature", "SmbServerSigning"),
     ("machine\\system\\currentcontrolset\\services\\ntds\\parameters\\ldapserverintegrity", "LdapServerIntegrity"),
+    ("machine\\system\\currentcontrolset\\services\\ntds\\parameters\\ldapenforcechannelbinding", "LdapEnforceChannelBinding"),
     ("machine\\system\\currentcontrolset\\services\\netlogon\\parameters\\fullsecurechannelprotection", "FullSecureChannelProtection"),
     ("machine\\system\\currentcontrolset\\services\\netlogon\\parameters\\requiresignorseal", "RequireSignOrSeal"),
     ("machine\\system\\currentcontrolset\\control\\lsa\\limitblankpassworduse", "LimitBlankPasswordUse"),
@@ -247,6 +249,25 @@ fn blocked_script_host(rule: &str) -> Option<&'static str> {
     SCRIPT_HOSTS.iter().copied().find(|h| *h == exe)
 }
 
+/// Trust stores filled by the "Public Key Policies" of a GPO: <store>\<thumbprint>, value "Blob".
+const CA_STORE_KEYS: &[&str] = &[
+    r"software\policies\microsoft\systemcertificates\root\certificates\",
+    r"software\policies\microsoft\systemcertificates\ca\certificates\",
+];
+
+/// DER certificate in a registry blob: a list of (property id, encoding, size, data), id 32 = certificate.
+fn blob_certificate(mut b: &[u8]) -> Option<&[u8]> {
+    loop {
+        let id = u32::from_le_bytes(b.get(..4)?.try_into().ok()?);
+        let size = usize::try_from(u32::from_le_bytes(b.get(8..12)?.try_into().ok()?)).ok()?;
+        let data = b.get(12..)?.get(..size)?;
+        if id == 32 {
+            return Some(data);
+        }
+        b = &b[12 + size..];
+    }
+}
+
 fn pol_wanted(key: &str, value: &str) -> bool {
     POL_KEYS.contains(&(key, value))
         || key == ASR_KEY
@@ -274,6 +295,11 @@ fn pol_file(out: &mut Sysvol, policies: &Path, path: &Path, bytes: &[u8]) {
                 let data = PolData::Text("block".into());
                 out.policy_settings.push(PolicySetting { gpo: parts[0].to_owned(), key, value: host.to_owned(), data });
             }
+            continue;
+        }
+        if value == "blob" && CA_STORE_KEYS.iter().any(|k| key.starts_with(k)) {
+            // shortcut: unreadable certificates are skipped silently, count them if that ever happens.
+            out.ca_certs.extend(blob_certificate(&e.data).and_then(|der| CaCert::from_der(der, "GPO", parts[0])));
             continue;
         }
         if !pol_wanted(&key, &value) {
@@ -557,6 +583,25 @@ mod tests {
         assert_eq!(s.policy_settings.len(), 3);
         assert!(s.policy_settings.iter().any(|p| p.value == "enablemulticast" && p.data == PolData::Dword(0)));
         assert!(!serde_json::to_string(&s).unwrap().contains("geheim"));
+    }
+
+    #[test]
+    fn ca_certificates_from_pol() {
+        use crate::model::x509::fixture::{SHA1_RSA, rsa_cert};
+        let prop = |id: u32, d: &[u8]| [&id.to_le_bytes()[..], &1u32.to_le_bytes(), &(d.len() as u32).to_le_bytes(), d].concat();
+        let der = rsa_cert("Alte CA", "Alte CA", 2048, &[1, 0, 1], &SHA1_RSA, "350101000000Z");
+        let blob = [prop(3, &[7; 20]), prop(32, &der)].concat();
+        assert!(blob_certificate(&blob[..blob.len() - 1]).is_none());
+        assert!(blob_certificate(&prop(3, &[7; 20])).is_none());
+        let pol = pol_blob(&[
+            (r"Software\Policies\Microsoft\SystemCertificates\Root\Certificates\AB12", "Blob", 3, blob.clone()),
+            (r"Software\Policies\Microsoft\SystemCertificates\Disallowed\Certificates\AA", "Blob", 3, blob),
+        ]);
+        let mut out = Sysvol::default();
+        pol_file(&mut out, Path::new("P"), &Path::new("P").join("{G}").join("Machine").join("Registry.pol"), &pol);
+        assert_eq!(out.ca_certs.len(), 1);
+        let c = &out.ca_certs[0];
+        assert_eq!((c.dn.as_str(), c.subject_cn.as_str(), c.sig_hash.as_str(), c.is_root), ("{G}", "Alte CA", "SHA-1", true));
     }
 
     #[test]

@@ -24,7 +24,6 @@ use crate::model::{
     Snapshot,
     pki::{CaCert, Pki},
     sd::SecurityDescriptor,
-    x509,
 };
 
 /// Safety net against servers that never finish a range sequence.
@@ -576,19 +575,13 @@ fn collect_ca_certs<D: Directory + ?Sized>(dir: &mut D, pks: &str, warnings: &mu
                 if !seen.insert(der.clone()) {
                     continue; // same certificate in several containers
                 }
-                match x509::parse(der) {
-                    Some(f) => out.push(CaCert {
-                        source: container.to_owned(),
-                        dn: e.dn.clone(),
-                        subject_cn: if f.subject_cn.is_empty() { e.first_str("cn").ok().flatten().unwrap_or("").to_owned() } else { f.subject_cn },
-                        is_root: f.self_signed,
-                        key_alg: f.key_alg,
-                        key_bits: f.key_bits,
-                        exponent: f.exponent,
-                        sig_hash: f.sig_hash,
-                        sig_oid: f.sig_oid,
-                        not_after: f.not_after,
-                    }),
+                match CaCert::from_der(der, container, &e.dn) {
+                    Some(mut c) => {
+                        if c.subject_cn.is_empty() {
+                            c.subject_cn = e.first_str("cn").ok().flatten().unwrap_or("").to_owned();
+                        }
+                        out.push(c);
+                    }
                     None => {
                         unreadable += 1;
                         warnings.push(format!("CA-Zertifikat in {} nicht lesbar (kein gültiges X.509).", e.dn));
@@ -1018,7 +1011,7 @@ mod tests {
                 .with("msPKI-Cert-Template-OID", &["1.2.3.4"])
                 .with("msDS-OIDToGroupLink", &["CN=Linked,CN=Users,DC=corp,DC=example"])],
         );
-        let der = x509::fixture::rsa_cert("Root", "Root", 1024, &[1, 0, 1], &x509::fixture::SHA1_RSA, "301231235959Z");
+        let der = crate::model::x509::fixture::rsa_cert("Root", "Root", 1024, &[1, 0, 1], &crate::model::x509::fixture::SHA1_RSA, "301231235959Z");
         d.add(
             &format!("CN=AIA,{pks}"),
             Scope::OneLevel,
