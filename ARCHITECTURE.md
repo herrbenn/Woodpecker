@@ -141,6 +141,7 @@ Unsicherheiten M3:
 
 Umsetzung und Unsicherheiten M4:
 - Erfasst werden Owner und DACL (SD-Flags 0x5) von Domain-Root und AdminSDHolder (je eine Base-Abfrage) sowie in einer Sammelabfrage aller Objekte mit adminCount=1, aller DCs/RODCs, von Group Policy Creator Owners und DnsAdmins. Mitglieder nur dieser beiden Gruppen haben kein adminCount; ihre Konten werden nicht geprüft.
+- ACL-002 bis 004, GPO-002 und PRIV-012 fassen gleiche Rechte desselben Principals zu einer Zeile mit allen Objektnamen zusammen (SDProp kopiert dieselben ACEs auf jedes geschützte Objekt). Die Zusammenfassung zählt weiter jede einzelne Berechtigung.
 - Ausgewertet werden nur wirksame Allow-ACEs (nicht INHERIT_ONLY). Deny-ACEs werden ignoriert. Ein gemeldetes Recht kann also durch ein Deny aufgehoben sein (selten, dann False Positive).
 - Property-Sets (z. B. „Public Information“) und Rechte über die Gruppenmitgliedschaft des Prinzipals in nicht privilegierten Gruppen werden nicht aufgelöst. Gemeldet wird der direkt eingetragene Principal.
 - Als privilegiert (Tier 0) gelten SYSTEM, Enterprise DCs, SELF, CREATOR OWNER, Administrators, Domain Admins, DCs, RODCs, Key Admins, alle Mitglieder und verschachtelten Gruppen der privilegierten Gruppen, alle DC-Konten sowie SIDs mit RID 498/518/519/527 aus Domänen dieses Forests (eigene Domäne, Root-SID aus dem GC, Trust-Partner mit WITHIN_FOREST). Enterprise Admins vertrauter fremder Forests gelten nicht als Tier 0. Eine NULL-DACL wird als „Everyone: Vollzugriff“ (Kritisch) gemeldet.

@@ -284,6 +284,8 @@ const NOT_READ: &str = "Security Descriptors nicht erfasst (Snapshot vor Version
 pub(super) fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut severity: Severity) -> Outcome {
     let p = Principals::new(ctx);
     let mut affected = Vec::new();
+    // (principal, rights) → targets: SDProp copies the same ACEs to every protected object.
+    let mut grouped: BTreeMap<(Sid, String), Vec<&TargetObj<'_>>> = BTreeMap::new();
     let mut read = 0usize;
     let mut broken = Vec::new();
     for t in targets {
@@ -332,18 +334,18 @@ pub(super) fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut s
             e.1 |= ace.is_inherited();
         }
         for (sid, (rights, inherited)) in grants {
-            affected.push(AffectedObject::new(
-                p.name(&sid),
-                t.dn.clone(),
-                format!(
-                    "auf {}: {}{}",
-                    t.name,
-                    rights.into_iter().collect::<Vec<_>>().join(", "),
-                    if inherited { " (geerbt)" } else { "" }
-                ),
-            ));
+            let rights = rights.into_iter().collect::<Vec<_>>().join(", ");
+            grouped.entry((sid, format!("{rights}{}", if inherited { " (geerbt)" } else { "" }))).or_default().push(t);
         }
     }
+    let total = affected.len() + grouped.values().map(Vec::len).sum::<usize>();
+    affected.extend(grouped.into_iter().map(|((sid, rights), on)| match on.as_slice() {
+        [t] => AffectedObject::new(p.name(&sid), t.dn.clone(), format!("auf {}: {rights}", t.name)),
+        _ => {
+            let names = on.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+            AffectedObject::new(p.name(&sid), sid.to_string(), format!("{rights} auf {} Objekten: {names}", on.len()))
+        }
+    }));
     if read == 0 {
         return if broken.is_empty() {
             Outcome::NotApplicable(NOT_READ.into())
@@ -355,8 +357,7 @@ pub(super) fn rights_outcome(ctx: &Context<'_>, targets: &[TargetObj<'_>], mut s
         return Outcome::Pass;
     }
     let mut summary = format!(
-        "{} gefährliche Berechtigungen nicht privilegierter Principals auf {read} geprüften Objekten.",
-        affected.len()
+        "{total} gefährliche Berechtigungen nicht privilegierter Principals auf {read} geprüften Objekten."
     );
     if !broken.is_empty() {
         summary.push_str(&format!(" Nicht auswertbar: {}.", broken.join("; ")));
@@ -759,6 +760,24 @@ mod tests {
     }
 
     #[test]
+    fn same_right_on_several_objects_is_one_row() {
+        let snap = base();
+        let sid = dom_sid().with_rid(1300);
+        let sd = Bytes(build::sd(&da(), &[build::allow(&sid, r::FULL_CONTROL)]));
+        let target = |name: &str| TargetObj { name: name.into(), dn: format!("CN={name}"), sid: None, kind: Target::Group, sd: Some(&sd) };
+        let t = Thresholds::default();
+        let out = |targets: &[TargetObj<'_>]| match rights_outcome(&Context::new(&snap, &t), targets, Severity::High) {
+            Outcome::Finding { summary, affected, .. } => (summary, affected),
+            o => panic!("Fund erwartet: {o:?}"),
+        };
+        let (summary, aff) = out(&[target("G1"), target("G2")]);
+        assert!(summary.starts_with("2 gefährliche"));
+        assert_eq!(aff.len(), 1);
+        assert_eq!(aff[0].detail, "GenericAll auf 2 Objekten: G1, G2");
+        assert_eq!(out(&[target("G1")]).1[0].detail, "auf G1: GenericAll");
+    }
+
+    #[test]
     fn domain_root_and_admin_sd_holder() {
         let mut snap = base();
         let helpdesk = group("Helpdesk", dom_sid().with_rid(1300), &[]);
@@ -822,7 +841,7 @@ mod tests {
         let details: Vec<_> = aff.iter().map(|a| a.detail.as_str()).collect();
         assert_eq!(
             details,
-            vec!["auf Administrator: User-Force-Change-Password", "auf DC01$: GenericWrite"]
+            vec!["auf DC01$: GenericWrite", "auf Administrator: User-Force-Change-Password"]
         );
         assert!(aff.iter().all(|a| a.name == "eve"));
 
