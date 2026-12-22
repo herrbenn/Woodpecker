@@ -13,9 +13,13 @@ pub struct MiscInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smartcard_pwd_rotation: Option<bool>,
     /// CN=Domain System Volume (SYSVOL share),CN=File Replication Service,CN=System
-    /// exists, i.e. SYSVOL is still replicated with NTFRS.
+    /// exists, i.e. SYSVOL is still replicated with NTFRS unless `dfsr_migration_flags` says otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sysvol_uses_frs: Option<bool>,
+    /// msDFSR-Flags of CN=DFSR-GlobalSettings,CN=System: 0 Start, 16 Prepared,
+    /// 32 Redirected, 48 Eliminated; also `None` when the object or value is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dfsr_migration_flags: Option<i64>,
     /// lDAPDisplayNames in the schema that start with "java" (RFC 2713).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java_schema: Option<Vec<String>>,

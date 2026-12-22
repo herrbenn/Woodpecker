@@ -2,7 +2,8 @@
 
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
 use crate::model::flags::{functional_level_name, trust_attributes as ta, trust_direction, trust_type};
-use crate::model::{AccountKind, AdInterval, PasswordPolicy, Trust};
+use crate::model::sid::well_known::RID_DOMAIN_ADMINS;
+use crate::model::{Account, AccountKind, AdInterval, PasswordPolicy, Trust};
 
 const REF_PWD_POLICY: &str = "https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/password-policy";
 const REF_FGPP: &str = "https://learn.microsoft.com/de-de/windows-server/identity/ad-ds/get-started/adac/fine-grained-password-policies";
@@ -116,6 +117,21 @@ static DOM_002: CheckMeta = CheckMeta {
     references: &[REF_FGPP],
 };
 
+/// PSOs are readable by Domain Admins only, so an empty list is conclusive just for them.
+fn collected_by_domain_admin(ctx: &Context<'_>) -> bool {
+    let who = ctx.snap.collected_as.trim_start_matches("u:");
+    let Some((domain, sam)) = who.split_once('\\') else {
+        return false;
+    };
+    let own_domain = ctx.snap.domain.netbios_name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(domain));
+    let admins = ctx.snap.domain.sid.with_rid(RID_DOMAIN_ADMINS);
+    own_domain
+        && ctx.group_index_by_sid(&admins).is_some_and(|g| {
+            let members = ctx.members_recursive(g).accounts;
+            ctx.accounts().any(|(i, a)| a.sam.eq_ignore_ascii_case(sam) && members.contains(&i))
+        })
+}
+
 impl Check for FineGrainedPolicies {
     fn meta(&self) -> &'static CheckMeta {
         &DOM_002
@@ -124,6 +140,13 @@ impl Check for FineGrainedPolicies {
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         let psos = &ctx.snap.fine_grained_policies;
         if psos.is_empty() {
+            // A failed query leaves a warning with this label (see collector).
+            let query_failed = ctx.snap.warnings.iter().any(|w| w.contains("Fine-Grained Password Policies"));
+            if !query_failed && collected_by_domain_admin(ctx) {
+                return Outcome::NotApplicable(
+                    "Keine FGPP vorhanden (als Domain Admin geprüft); es gilt nur die Standardrichtlinie.".into(),
+                );
+            }
             return Outcome::NotApplicable(
                 "Keine FGPP sichtbar (nicht vorhanden oder ohne Leserecht – PSOs sind \
                  standardmäßig nur für Domain Admins lesbar)."
@@ -306,6 +329,14 @@ static DOM_006: CheckMeta = CheckMeta {
     references: &[REF_LAPS],
 };
 
+/// Windows writes operatingSystem when joining; NAS, Linux and vCenter accounts cannot use LAPS.
+fn is_windows(a: &Account) -> bool {
+    a.operating_system.as_deref().is_some_and(|os| {
+        let os = os.to_ascii_lowercase();
+        os.contains("windows") || os.contains("hyper-v")
+    })
+}
+
 impl Check for LapsCoverage {
     fn meta(&self) -> &'static CheckMeta {
         &DOM_006
@@ -313,14 +344,16 @@ impl Check for LapsCoverage {
 
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         let f = &ctx.snap.forest;
-        let candidates: Vec<_> = ctx
+        let (candidates, others): (Vec<_>, Vec<_>) = ctx
             .accounts()
             .filter(|(_, a)| {
                 a.kind == AccountKind::Computer && a.is_enabled() && !a.is_domain_controller() && !a.is_entra_sso()
             })
-            .collect();
+            .partition(|(_, a)| {
+                is_windows(a) || a.legacy_laps_expiration.is_some() || a.windows_laps_expiration.is_some()
+            });
         if candidates.is_empty() {
-            return Outcome::NotApplicable("Keine aktivierten Computer außer DCs.".into());
+            return Outcome::NotApplicable("Keine aktivierten Windows-Computer außer DCs.".into());
         }
         if !f.legacy_laps_schema && !f.windows_laps_schema {
             return Outcome::Finding {
@@ -361,11 +394,15 @@ impl Check for LapsCoverage {
             11..=50 => Severity::Medium,
             _ => Severity::Low,
         };
+        let skipped = match others.len() {
+            0 => String::new(),
+            n => format!(" Nicht gezählt, da kein Windows-Betriebssystem eingetragen: {n}."),
+        };
         Outcome::Finding {
             severity,
             summary: format!(
-                "{} von {total} aktivierten Computern ({pct} %) ohne LAPS-Kennwort \
-                 (Windows LAPS: {windows}, Legacy-LAPS: {legacy}). Hinweis: Ist das Lesen des \
+                "{} von {total} aktivierten Windows-Computern ({pct} %) ohne LAPS-Kennwort \
+                 (Windows LAPS: {windows}, Legacy-LAPS: {legacy}).{skipped} Hinweis: Ist das Lesen des \
                  Ablaufdatums für das verwendete Konto eingeschränkt, erscheinen Computer \
                  fälschlich ohne LAPS.",
                 affected.len()
@@ -765,7 +802,18 @@ mod tests {
     #[test]
     fn fgpp() {
         let mut snap = base();
-        assert!(matches!(run(&FineGrainedPolicies, &snap), Outcome::NotApplicable(_)));
+        let text = |snap: &Snapshot| match run(&FineGrainedPolicies, snap) {
+            Outcome::NotApplicable(t) => t,
+            other => panic!("nicht zutreffend erwartet: {other:?}"),
+        };
+        assert!(text(&snap).contains("ohne Leserecht"));
+        snap.collected_as = "u:corp\\administrator".into();
+        assert!(text(&snap).contains("als Domain Admin geprüft"));
+        snap.warnings.push("Fine-Grained Password Policies: Abfrage fehlgeschlagen".into());
+        assert!(text(&snap).contains("ohne Leserecht"));
+        snap.warnings.clear();
+        snap.collected_as = "u:OTHER\\Administrator".into();
+        assert!(text(&snap).contains("ohne Leserecht"));
         let mut strong = weak();
         strong.min_length = Some(16);
         strong.lockout_threshold = Some(5);
@@ -820,14 +868,23 @@ mod tests {
         assert!(matches!(run(&LapsCoverage, &snap), Outcome::NotApplicable(_)));
         for i in 0..4 {
             let mut c = computer(&format!("PC{i}"), 5000 + i);
+            c.operating_system = Some("Windows 11 Pro".into());
             if i < 3 {
                 c.windows_laps_expiration = Some(NOW + 86_400);
             }
             snap.accounts.push(c);
         }
-        let Outcome::Finding { severity, affected, .. } = run(&LapsCoverage, &snap) else {
+        // Not Windows: neither listed nor part of the total.
+        for (i, os) in [None, Some("SLES"), Some("unknown")].into_iter().enumerate() {
+            let mut c = computer(&format!("NAS{i}"), 6000 + i as u32);
+            c.operating_system = os.map(Into::into);
+            snap.accounts.push(c);
+        }
+        let Outcome::Finding { severity, affected, summary } = run(&LapsCoverage, &snap) else {
             panic!()
         };
+        assert_eq!(affected.len(), 1);
+        assert!(summary.starts_with("1 von 4 ") && summary.contains("eingetragen: 3."));
         assert_eq!(severity, Severity::Medium); // 25 %
         assert_eq!(affected[0].name, "PC3$");
         snap.forest.windows_laps_schema = false;

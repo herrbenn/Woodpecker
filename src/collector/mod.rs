@@ -148,13 +148,6 @@ pub fn collect<D: Directory + ?Sized>(
         "Fine-Grained Password Policies",
         &mut warnings,
     );
-    if fine_grained_policies.is_empty() {
-        warnings.push(
-            "Keine FGPP sichtbar. PSOs sind standardmäßig nur für Domain Admins lesbar; \
-             bei Lauf als Nicht-Admin ist das Ergebnis evtl. unvollständig."
-                .into(),
-        );
-    }
 
     progress("AD CS: Zertifizierungsstellen und Vorlagen …");
     let pki = collect_pki(dir, &root.config_nc, &mut warnings);
@@ -836,7 +829,6 @@ mod tests {
         assert_eq!(snap.groups.len(), 1);
         assert_eq!(snap.groups[0].members, vec!["CN=m1", "CN=m2", "CN=m3"]);
         assert!(snap.warnings.iter().any(|w| w.contains("Konto übersprungen")));
-        assert!(snap.warnings.iter().any(|w| w.contains("Keine FGPP")));
         assert!(snap.is_forest_root());
         assert!(!log.is_empty());
 

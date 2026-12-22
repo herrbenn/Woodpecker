@@ -163,7 +163,7 @@ Woodpecker --from-snapshot Woodpecker_corp.example_2026-12-17.snapshot.json   # 
 ```
 
 Rechte: ein normales Domänenkonto genügt für fast alles. FGPPs (Password Settings Objects)
-sind standardmäßig nur für Domain Admins lesbar; das Tool meldet das als Hinweis.
+sind standardmäßig nur für Domain Admins lesbar; DOM-002 weist darauf hin, wenn der Scan ohne diese Rechte lief.
 
 Child-Domäne: Enterprise Admins und Schema Admins liegen in der Root-Domäne. Woodpecker baut dafür eine
 zweite Verbindung zum selben DC auf Port 3268 (mit `--ldaps` 3269) auf. Voraussetzung: Der DC ist

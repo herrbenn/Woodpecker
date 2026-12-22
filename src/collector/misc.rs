@@ -19,6 +19,7 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let smartcard_pwd_rotation = part(warnings, "msDS-ExpirePasswordsOnSmartCardOnlyAccounts", smartcard_rotation(dir, domain_dn));
     let frs_dn = format!("CN=Domain System Volume (SYSVOL share),CN=File Replication Service,CN=System,{domain_dn}");
     let sysvol_uses_frs = part(warnings, "FRS-Container", base_entry(dir, &frs_dn, &["cn"]).map(|e| e.is_some()));
+    let dfsr_migration_flags = part(warnings, "DFSR-GlobalSettings", dfsr_migration_flags(dir, domain_dn)).flatten();
     let java_schema = part(warnings, "Java-Schema", java_schema(dir, &root.schema_nc));
     let display_specifier_menus = part(warnings, "DisplaySpecifiers", display_menus(dir, &root.config_nc));
     let container_classes = part(warnings, "Schema-Klassen", container_classes(dir, &root.schema_nc));
@@ -35,6 +36,7 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
         joined_computers,
         smartcard_pwd_rotation,
         sysvol_uses_frs,
+        dfsr_migration_flags,
         java_schema,
         display_specifier_menus,
         container_classes,
@@ -50,6 +52,14 @@ fn smartcard_rotation<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Re
         Some(e) => e.first_bool(attr)?.unwrap_or(false),
         None => false,
     })
+}
+
+fn dfsr_migration_flags<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<Option<i64>> {
+    let dn = format!("CN=DFSR-GlobalSettings,CN=System,{domain_dn}");
+    match base_entry(dir, &dn, &["msDFSR-Flags"])? {
+        Some(e) => e.first_i64("msDFSR-Flags"),
+        None => Ok(None),
+    }
 }
 
 fn deny_unauthenticated_bind<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<bool> {
@@ -220,6 +230,13 @@ mod tests {
         assert!(smartcard_rotation(&mut d, "DC=x").unwrap());
         let mut d = One(vec![RawEntry::new("DC=x")]);
         assert!(!smartcard_rotation(&mut d, "DC=x").unwrap());
+    }
+
+    #[test]
+    fn dfsr_flags() {
+        let mut d = One(vec![RawEntry::new("CN=DFSR-GlobalSettings").with("msDFSR-Flags", &["48"])]);
+        assert_eq!(dfsr_migration_flags(&mut d, "DC=x").unwrap(), Some(48));
+        assert_eq!(dfsr_migration_flags(&mut One(vec![]), "DC=x").unwrap(), None);
     }
 
     #[test]

@@ -146,9 +146,30 @@ impl Check for NtfrsSysvol {
         if !frs {
             return Outcome::Pass;
         }
+        // Global dfsrmig state; without it (never started, old snapshot) the FRS object decides.
+        let (severity, summary) = match ctx.snap.misc.dfsr_migration_flags {
+            Some(32) => (
+                Severity::Low,
+                "SYSVOL läuft bereits über DFSR, die Migration ist aber nicht abgeschlossen (Zustand Redirected).".into(),
+            ),
+            Some(48) => (
+                Severity::Info,
+                "SYSVOL ist laut msDFSR-Flags auf DFSR migriert (Eliminated), das alte FRS-Objekt ist aber noch vorhanden. \
+                 Mit „dfsrmig /getmigrationstate“ prüfen, ob alle Domain Controller fertig sind."
+                    .into(),
+            ),
+            Some(16) => (
+                Severity::Medium,
+                format!("SYSVOL wird bei {dcs} Domain Controllern noch mit NTFRS repliziert (Migration im Zustand Prepared)."),
+            ),
+            _ => (
+                Severity::Medium,
+                format!("SYSVOL wird bei {dcs} Domain Controllern noch mit NTFRS repliziert."),
+            ),
+        };
         Outcome::Finding {
-            severity: Severity::Medium,
-            summary: format!("SYSVOL wird bei {dcs} Domain Controllern noch mit NTFRS repliziert."),
+            severity,
+            summary,
             affected: vec![AffectedObject::new(
                 ctx.snap.domain.dns_name.clone(),
                 format!("CN=Domain System Volume (SYSVOL share),CN=File Replication Service,CN=System,{}", ctx.snap.domain.dn),
@@ -396,6 +417,10 @@ mod tests {
             snap.accounts.push(dc);
         }
         assert!(matches!(run(&NtfrsSysvol, &snap), Outcome::Finding { severity: Severity::Medium, .. }));
+        for (flags, want) in [(0, Severity::Medium), (16, Severity::Medium), (32, Severity::Low), (48, Severity::Info)] {
+            snap.misc.dfsr_migration_flags = Some(flags);
+            assert!(matches!(run(&NtfrsSysvol, &snap), Outcome::Finding { severity, .. } if severity == want));
+        }
         snap.misc.sysvol_uses_frs = Some(false);
         assert_eq!(run(&NtfrsSysvol, &snap), Outcome::Pass);
     }
