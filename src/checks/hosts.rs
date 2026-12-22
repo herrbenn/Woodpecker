@@ -1,8 +1,8 @@
 //! DOM-038..043: settings read directly from the domain controllers.
 
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
-use crate::collector::hosts::{CURRENT_VERSION, DNS_ZONES, LANMAN, MRXSMB10, NETBT, SCHANNEL};
-use crate::model::misc::DcHost;
+use crate::collector::hosts::{CURRENT_VERSION, DNS_ZONES, LANMAN, MRXSMB10, NETBT, SCHANNEL, UNREADABLE};
+use crate::model::misc::{DcHost, RegValue};
 
 const NOT_READ: &str = "Keine Daten direkt von den Domain Controllern (älterer Snapshot, oder Zugriff \
                         auf Remote-Registry, ADMIN$ bzw. Pipe verweigert; dafür sind Adminrechte nötig).";
@@ -47,12 +47,22 @@ fn per_dc(
 
 /// Data of a registry value; outer None = registry of this DC not read.
 fn value<'a>(dc: &'a DcHost, key: &str, name: &str) -> Option<Option<&'a str>> {
-    let reg = dc.registry.as_ref()?;
+    let reg = readable(dc, key)?;
     Some(
         reg.iter()
             .find(|v| v.key.eq_ignore_ascii_case(key) && v.name.eq_ignore_ascii_case(name))
             .map(|v| v.data.as_str()),
     )
+}
+
+/// The registry of this DC, unless it or the key (or a parent of it) was not readable.
+fn readable<'a>(dc: &'a DcHost, key: &str) -> Option<&'a [RegValue]> {
+    let reg = dc.registry.as_ref()?;
+    let key = key.to_ascii_lowercase();
+    let denied = reg
+        .iter()
+        .any(|v| v.name.is_empty() && v.data == UNREADABLE && key.starts_with(&v.key.to_ascii_lowercase()));
+    (!denied).then_some(reg.as_slice())
 }
 
 fn dword(data: Option<&str>) -> Option<u32> {
@@ -185,7 +195,7 @@ impl Check for DcNetbios {
 
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         per_dc(ctx, "NetBIOS nicht deaktiviert", |dc| {
-            let reg = dc.registry.as_ref()?;
+            let reg = readable(dc, NETBT)?;
             // NetbiosOptions: 0 = from DHCP (on by default), 1 = on, 2 = off.
             let open = reg
                 .iter()
@@ -246,7 +256,7 @@ impl Check for DnsZoneTransfer {
 
     fn run(&self, ctx: &Context<'_>) -> Outcome {
         per_dc(ctx, "Zonenübertragung erlaubt", |dc| {
-            let reg = dc.registry.as_ref()?;
+            let reg = readable(dc, DNS_ZONES)?;
             let prefix = format!(r"{DNS_ZONES}\").to_ascii_lowercase();
             // SecureSecondaries: 0 = any server, 1 = the zone's name servers, 2 = listed, 3 = none.
             Some(
@@ -272,7 +282,6 @@ mod tests {
     use super::*;
     use crate::checks::testutil::{base, days_ago};
     use crate::config::Thresholds;
-    use crate::model::misc::RegValue;
 
     fn reg(key: &str, name: &str, data: &str) -> RegValue {
         RegValue { key: key.into(), name: name.into(), data: data.into() }
@@ -308,5 +317,13 @@ mod tests {
         assert_eq!(DcNetbios.run(&ctx), Outcome::Pass);
         assert_eq!(severity(&DcPatchLevel), Some((Severity::High, 1)));
         assert_eq!(severity(&DnsZoneTransfer), Some((Severity::High, 1)));
+
+        // A denied key is "not read", never "passed".
+        if let Some(r) = snap.misc.dc_hosts.as_mut().and_then(|d| d[0].registry.as_mut()) {
+            *r = vec![reg(NETBT, "", UNREADABLE), reg(DNS_ZONES, "", UNREADABLE)];
+        }
+        let ctx = Context::new(&snap, &t);
+        assert!(matches!(DcNetbios.run(&ctx), Outcome::NotApplicable(_)));
+        assert!(matches!(DnsZoneTransfer.run(&ctx), Outcome::NotApplicable(_)));
     }
 }

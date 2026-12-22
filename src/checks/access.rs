@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::acl::{Principals, guids};
 use super::{AffectedObject, Category, Check, CheckMeta, Context, Outcome, Severity};
 use crate::model::Sid;
-use crate::model::sd::{Ace, Guid, SecurityDescriptor, ace_flags, rights as r};
+use crate::model::sd::{Ace, Guid, SecurityDescriptor, ace_flags, ace_type, rights as r};
 use crate::model::sid::well_known as wk;
 use crate::model::AccountKind;
 
@@ -30,27 +30,56 @@ fn is_broad(ctx: &Context<'_>, sid: &Sid) -> bool {
     .contains(sid)
 }
 
-fn finding(severity: Severity, summary: String, affected: Vec<AffectedObject>) -> Outcome {
+fn finding(severity: Severity, summary: String, affected: Vec<AffectedObject>, broken: usize) -> Outcome {
     if affected.is_empty() {
-        return Outcome::Pass;
+        // "Passed" only if every security descriptor was read.
+        return if broken == 0 {
+            Outcome::Pass
+        } else {
+            Outcome::NotApplicable(format!("{broken} Security Descriptors nicht lesbar."))
+        };
     }
-    Outcome::Finding { severity, summary: format!("{} {summary}", affected.len()), affected }
+    let note = if broken == 0 { String::new() } else { format!(" {broken} Security Descriptors nicht lesbar.") };
+    Outcome::Finding { severity, summary: format!("{} {summary}{note}", affected.len()), affected }
 }
 
 /// Collects (principal → objects) for every allow ACE that `hit` accepts and
-/// whose trustee is not privileged. Returns (severity, one row per principal).
+/// whose trustee is not privileged, including inherit-only ACEs (`hit` decides).
+/// A NULL DACL counts as full access for Everyone, a non-privileged owner as
+/// WriteDacl. Returns (severity, one row per principal, unreadable descriptors).
 fn grants<'a>(
     ctx: &Context<'_>,
     objects: impl Iterator<Item = (&'a str, &'a [u8])>,
     broad: Severity,
     other: Severity,
     hit: impl Fn(&str, &Ace) -> bool,
-) -> (Severity, Vec<AffectedObject>) {
+) -> (Severity, Vec<AffectedObject>, usize) {
     let p = Principals::new(ctx);
     let mut by_sid: BTreeMap<Sid, BTreeSet<&str>> = BTreeMap::new();
+    let mut broken = 0;
     for (name, raw) in objects {
-        let Ok(sd) = SecurityDescriptor::parse(raw) else { continue };
-        for ace in sd.allow_aces() {
+        let Ok(sd) = SecurityDescriptor::parse(raw) else {
+            broken += 1;
+            continue;
+        };
+        let implied = |sid: Sid, mask: u32| Ace {
+            ace_type: ace_type::ACCESS_ALLOWED,
+            flags: 0,
+            mask,
+            object_type: None,
+            inherited_object_type: None,
+            sid: Some(sid),
+        };
+        let extra = [
+            sd.has_null_dacl().then(|| implied(wk::everyone(), r::FULL_CONTROL | r::GENERIC_ALL)),
+            sd.owner.clone().map(|o| implied(o, r::WRITE_DAC)),
+        ];
+        let allows = sd
+            .dacl
+            .iter()
+            .flatten()
+            .filter(|a| matches!(a.ace_type, ace_type::ACCESS_ALLOWED | ace_type::ACCESS_ALLOWED_OBJECT));
+        for ace in allows.chain(extra.iter().flatten()) {
             let Some(sid) = &ace.sid else { continue };
             if p.is_tier0(sid) || !hit(name, ace) {
                 continue;
@@ -70,7 +99,7 @@ fn grants<'a>(
             AffectedObject::new(p.name(&sid), sid.to_string(), format!("auf {}: {shown}{more}", on.len()))
         })
         .collect();
-    (severity, rows)
+    (severity, rows, broken)
 }
 
 pub struct AdminLogonRestriction;
@@ -150,14 +179,14 @@ impl Check for SysvolFileRights {
         };
         // FILE_WRITE_DATA, FILE_APPEND_DATA, GENERIC_WRITE, GENERIC_ALL, WRITE_DAC, WRITE_OWNER
         const WRITE: u32 = 0x2 | 0x4 | 0x4000_0000 | 0x1000_0000 | r::WRITE_DAC | r::WRITE_OWNER;
-        let (severity, rows) = grants(
+        let (severity, rows, broken) = grants(
             ctx,
             acls.iter().map(|(n, b)| (n.as_str(), b.0.as_slice())),
             Severity::Critical,
             Severity::High,
             |_, ace| ace.mask & WRITE != 0 && ace.flags & ace_flags::INHERIT_ONLY == 0,
         );
-        finding(severity, "nicht privilegierte Principals können SYSVOL-Dateien ändern.".into(), rows)
+        finding(severity, "nicht privilegierte Principals können SYSVOL-Dateien ändern.".into(), rows, broken)
     }
 }
 
@@ -192,7 +221,7 @@ impl Check for ServiceAdmins {
             .filter(|(_, a)| a.kind == AccountKind::User && a.is_enabled() && a.spns.is_empty() && looks_like_service(&a.sam))
             .map(|(_, a)| AffectedObject::account(a, a.description.clone().unwrap_or_else(|| "Name deutet auf Dienstkonto".into())))
             .collect();
-        finding(Severity::Medium, "privilegierte Konten sehen nach Dienstkonten aus.".into(), rows)
+        finding(Severity::Medium, "privilegierte Konten sehen nach Dienstkonten aus.".into(), rows, 0)
     }
 }
 
@@ -223,7 +252,7 @@ impl Check for SyncedAdmins {
             .filter(|(_, a)| a.kind == AccountKind::User && a.is_enabled() && synced.contains(&a.sid))
             .map(|(_, a)| AffectedObject::account(a, "ms-DS-ConsistencyGuid gesetzt"))
             .collect();
-        finding(Severity::High, "privilegierte Konten werden offenbar nach Entra ID synchronisiert.".into(), rows)
+        finding(Severity::High, "privilegierte Konten werden offenbar nach Entra ID synchronisiert.".into(), rows, 0)
     }
 }
 
@@ -257,17 +286,17 @@ impl Check for LapsReaders {
             .ous
             .iter()
             .filter_map(|o| o.security_descriptor.as_ref().map(|b| (o.dn.as_str(), b.0.as_slice())));
-        let (severity, rows) = grants(ctx, domain.into_iter().chain(objects), Severity::High, Severity::Low, |_, ace| {
+        let (severity, rows, broken) = grants(ctx, domain.into_iter().chain(objects), Severity::High, Severity::Low, |_, ace| {
             // Only delegations set here; inherited ones are reported at their origin.
             !ace.is_inherited()
-                && ace.mask & r::CONTROL_ACCESS != 0
+                && ace.mask & (r::CONTROL_ACCESS | r::GENERIC_ALL) != 0
                 && ace.sid.as_ref() != Some(&wk::principal_self())
                 && match ace.object_type {
                     Some(g) => attrs.contains(&g),
                     None => ace.inherited_object_type.is_none_or(|c| c == COMPUTER_CLASS),
                 }
         });
-        finding(severity, "nicht privilegierte Principals dürfen LAPS-Kennwörter lesen.".into(), rows)
+        finding(severity, "nicht privilegierte Principals dürfen LAPS-Kennwörter lesen.".into(), rows, broken)
     }
 }
 
@@ -297,10 +326,10 @@ impl Check for BroadGmsaReaders {
         if objects.peek().is_none() {
             return Outcome::NotApplicable("Kein gMSA mit Abrufberechtigung erfasst.".into());
         }
-        let (_, rows) = grants(ctx, objects, Severity::High, Severity::High, |_, ace| {
+        let (_, rows, broken) = grants(ctx, objects, Severity::High, Severity::High, |_, ace| {
             ace.sid.as_ref().is_some_and(|s| is_broad(ctx, s))
         });
-        finding(Severity::High, "breite Gruppen können gMSA-Kennwörter abrufen.".into(), rows)
+        finding(Severity::High, "breite Gruppen können gMSA-Kennwörter abrufen.".into(), rows, broken)
     }
 }
 
@@ -343,7 +372,7 @@ impl Check for GpoLinkRights {
             .filter_map(|o| o.security_descriptor.as_ref().map(|b| (o.dn.as_str(), b.0.as_slice())))
             .chain(sites.iter().map(|(dn, b)| (dn.as_str(), b.0.as_slice())));
         let all = gpos.iter().map(|(n, b)| (n.as_str(), *b)).chain(targets);
-        let (severity, rows) = grants(ctx, all, Severity::High, Severity::Low, |name, ace| {
+        let (severity, rows, broken) = grants(ctx, all, Severity::High, Severity::Low, |name, ace| {
             if ace.is_inherited() || ace.flags & ace_flags::INHERIT_ONLY != 0 {
                 return false;
             }
@@ -352,7 +381,7 @@ impl Check for GpoLinkRights {
             let attr = name.starts_with("GPO ") || ace.object_type.is_none_or(|g| g == guids::GP_LINK);
             take_over || (write && attr)
         });
-        finding(severity, "nicht privilegierte Principals können GPOs ändern oder verknüpfen.".into(), rows)
+        finding(severity, "nicht privilegierte Principals können GPOs ändern oder verknüpfen.".into(), rows, broken)
     }
 }
 
@@ -363,7 +392,7 @@ mod tests {
     use crate::config::Thresholds;
     use crate::model::Bytes;
     use crate::model::sd::build;
-    use crate::model::{GroupPolicy, PrivilegeRight, Sysvol};
+    use crate::model::{GroupPolicy, OrgUnit, OrgUnits, PrivilegeRight, Sysvol};
 
     #[test]
     fn writable_sysvol_script_and_missing_logon_block() {
@@ -385,6 +414,37 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(AdminLogonRestriction.run(&Context::new(&snap, &t)), Outcome::Pass);
+    }
+
+    #[test]
+    fn laps_delegation_owner_and_unreadable() {
+        let mut snap = base();
+        let t = Thresholds::default();
+        let admin = dom_sid().with_rid(wk::RID_DOMAIN_ADMINS);
+        let helpdesk = dom_sid().with_rid(1300);
+        // Set-AdmPwdReadPasswordPermission writes CI + IO for computer objects.
+        let mut ace = build::allow(&helpdesk, r::CONTROL_ACCESS);
+        ace.ace_type = ace_type::ACCESS_ALLOWED_OBJECT;
+        ace.flags = ace_flags::CONTAINER_INHERIT | ace_flags::INHERIT_ONLY;
+        ace.inherited_object_type = Some(COMPUTER_CLASS);
+        snap.misc.laps_guids = Some(vec![Bytes(vec![7; 16])]);
+        snap.org_units = Some(OrgUnits {
+            default_computers_dn: None,
+            default_users_dn: None,
+            ous: vec![OrgUnit {
+                dn: format!("OU=PCs,{DOMAIN_DN}"),
+                protected: None,
+                security_descriptor: Some(Bytes(build::sd(&admin, &[ace]))),
+            }],
+        });
+        let ctx = Context::new(&snap, &t);
+        assert!(matches!(LapsReaders.run(&ctx), Outcome::Finding { .. }));
+
+        // A non-privileged owner can change the file; an unreadable one is not "passed".
+        snap.misc.sysvol_acls = Some(vec![("a.bat".into(), Bytes(build::sd(&helpdesk, &[])))]);
+        assert!(matches!(SysvolFileRights.run(&Context::new(&snap, &t)), Outcome::Finding { .. }));
+        snap.misc.sysvol_acls = Some(vec![("locked.bat".into(), Bytes(vec![]))]);
+        assert!(matches!(SysvolFileRights.run(&Context::new(&snap, &t)), Outcome::NotApplicable(_)));
     }
 
     #[test]

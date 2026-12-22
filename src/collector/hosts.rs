@@ -21,6 +21,9 @@ pub const MRXSMB10: &str = r"SYSTEM\CurrentControlSet\Services\mrxsmb10";
 pub const NETBT: &str = r"SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces";
 pub const DNS_ZONES: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\DNS Server\Zones";
 
+/// `RegValue::data` of a key that exists but could not be read (empty name).
+pub const UNREADABLE: &str = "unreadable";
+
 /// (key, value name or None for all, recursive)
 const QUERIES: &[(&str, Option<&str>, bool)] = &[
     (CURRENT_VERSION, Some("CurrentBuildNumber"), false),
@@ -40,10 +43,18 @@ fn system32(tool: &str) -> PathBuf {
 /// `host` must already be validated as a DNS name of the domain.
 pub fn dc(host: &str) -> DcHost {
     let registry = reg_query(host, CURRENT_VERSION, Some("CurrentBuildNumber"), false).map(|_| {
-        // A failing query after a successful probe means the key or value is absent.
         QUERIES
             .iter()
-            .flat_map(|&(k, v, rec)| reg_query(host, k, v, rec).unwrap_or_default())
+            .flat_map(|&(k, v, rec)| {
+                reg_query(host, k, v, rec).unwrap_or_else(|| {
+                    // reg.exe fails alike for "absent" and "denied" (messages are localized).
+                    if reg_raw(host, k, None, false).is_some() || key_exists(host, k) == Some(false) {
+                        Vec::new()
+                    } else {
+                        vec![RegValue { key: k.to_owned(), name: String::new(), data: UNREADABLE.to_owned() }]
+                    }
+                })
+            })
             .collect()
     });
     let kernel_date = fs::metadata(format!(r"\\{host}\ADMIN$\System32\ntoskrnl.exe"))
@@ -67,6 +78,30 @@ fn spooler(host: &str) -> Option<bool> {
 }
 
 fn reg_query(host: &str, key: &str, value: Option<&str>, recursive: bool) -> Option<Vec<RegValue>> {
+    reg_raw(host, key, value, recursive).map(|t| parse_reg(&t))
+}
+
+/// Whether a key exists, asked via its parent; None = cannot tell.
+fn key_exists(host: &str, key: &str) -> Option<bool> {
+    if reg_raw(host, key, None, false).is_some() {
+        return Some(true);
+    }
+    let (parent, child) = key.rsplit_once('\\')?;
+    match reg_raw(host, parent, None, false) {
+        // Listed but not readable = unknown.
+        Some(list) => (!has_subkey(&list, child)).then_some(false),
+        None => key_exists(host, parent).filter(|&e| !e),
+    }
+}
+
+fn has_subkey(listing: &str, child: &str) -> bool {
+    listing
+        .lines()
+        .filter_map(|l| l.trim_end().rsplit_once('\\'))
+        .any(|(head, name)| head.starts_with("HKEY_") && name.eq_ignore_ascii_case(child))
+}
+
+fn reg_raw(host: &str, key: &str, value: Option<&str>, recursive: bool) -> Option<String> {
     let mut cmd = Command::new(system32("reg.exe"));
     cmd.arg("query").arg(format!(r"\\{host}\HKLM\{key}"));
     if let Some(v) = value {
@@ -76,7 +111,7 @@ fn reg_query(host: &str, key: &str, value: Option<&str>, recursive: bool) -> Opt
         cmd.arg("/s");
     }
     let out = cmd.output().ok()?;
-    out.status.success().then(|| parse_reg(&String::from_utf8_lossy(&out.stdout)))
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// `reg query` output: a key line, then "    name    REG_TYPE    data" lines.
@@ -103,12 +138,16 @@ const ACL_SCRIPT: &str = r"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $roots = (Join-Path $env:WP_ROOT 'scripts'), (Join-Path $env:WP_ROOT 'Policies')
 $items = @(Get-Item -LiteralPath $roots[0] -ErrorAction SilentlyContinue)
-$items += Get-ChildItem -LiteralPath $roots -Recurse -File -Force -ErrorAction SilentlyContinue |
+$items += Get-ChildItem -LiteralPath $roots -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable failed |
   Where-Object { $_.Extension -match '^\.(bat|cmd|ps1|psm1|vbs|kix|exe|dll|msi)$' }
 foreach ($i in $items) {
-  $sd = (Get-Acl -LiteralPath $i.FullName).GetSecurityDescriptorBinaryForm()
-  '{0}|{1}' -f $i.FullName, [Convert]::ToBase64String($sd)
+  try {
+    $sd = (Get-Acl -LiteralPath $i.FullName -ErrorAction Stop).GetSecurityDescriptorBinaryForm()
+    '{0}|{1}' -f $i.FullName, ([BitConverter]::ToString($sd) -replace '-')
+  } catch { '{0}|' -f $i.FullName }
 }
+# An empty descriptor marks an unreadable item; the check must not pass then.
+foreach ($e in $failed) { '{0}|' -f $e.TargetObject }
 ";
 
 pub fn sysvol_acls(root: &str) -> io::Result<Vec<(String, Bytes)>> {
@@ -129,9 +168,8 @@ pub fn sysvol_acls(root: &str) -> io::Result<Vec<(String, Bytes)>> {
 fn parse_acls(text: &str, root: &str) -> Vec<(String, Bytes)> {
     text.lines()
         .filter_map(|l| {
-            let (path, b64) = l.trim().rsplit_once('|')?;
-            // Same base64 form as the byte fields of a snapshot.
-            let sd: Bytes = serde_json::from_value(serde_json::Value::String(b64.to_owned())).ok()?;
+            let (path, hex) = l.trim().rsplit_once('|')?;
+            let sd = Bytes::from_hex(hex).unwrap_or(Bytes(Vec::new()));
             Some((path.strip_prefix(root).unwrap_or(path).trim_start_matches('\\').to_owned(), sd))
         })
         .collect()
@@ -147,9 +185,11 @@ mod tests {
         let v = parse_reg(text);
         assert_eq!(v, vec![RegValue { key: r"SYSTEM\X\Server".into(), name: "Enabled".into(), data: "0x0".into() }]);
 
-        let sd = serde_json::to_string(&Bytes(vec![1, 2, 3])).unwrap_or_default();
-        let line = format!(r"\\dc\SYSVOL\d\scripts\a.bat|{}", sd.trim_matches('"'));
-        let acls = parse_acls(&line, r"\\dc\SYSVOL\d");
-        assert_eq!(acls, vec![(r"scripts\a.bat".to_owned(), Bytes(vec![1, 2, 3]))]);
+        let lines = "\\\\dc\\SYSVOL\\d\\scripts\\a.bat|01AB\r\n\\\\dc\\SYSVOL\\d\\scripts\\locked.bat|\r\n";
+        let acls = parse_acls(lines, r"\\dc\SYSVOL\d");
+        assert_eq!(
+            acls,
+            vec![(r"scripts\a.bat".to_owned(), Bytes(vec![1, 0xab])), (r"scripts\locked.bat".to_owned(), Bytes(vec![]))]
+        );
     }
 }
