@@ -48,7 +48,8 @@ pub fn dc(host: &str) -> DcHost {
             .flat_map(|&(k, v, rec)| {
                 reg_query(host, k, v, rec).unwrap_or_else(|| {
                     // reg.exe fails alike for "absent" and "denied" (messages are localized).
-                    if reg_raw(host, k, None, false).is_some() || key_exists(host, k) == Some(false) {
+                    // shortcut: reg.exe may skip a denied subkey and still succeed; checking that needs a real DC.
+                    if reg_raw(host, k, None, rec).is_some() || key_exists(host, k) == Some(false) {
                         Vec::new()
                     } else {
                         vec![RegValue { key: k.to_owned(), name: String::new(), data: UNREADABLE.to_owned() }]
