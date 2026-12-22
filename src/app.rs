@@ -76,6 +76,29 @@ pub fn collect_live(settings: &Settings, progress: &mut dyn FnMut(&str)) -> Resu
         snap.warnings.push(format!("SYSVOL nicht geprüft: DC-Name {dc} passt nicht zur Domäne {dom}."));
     }
 
+    progress("Domain Controller: Dienste, Protokolle, Updatestand …");
+    let hosts: Vec<String> = snap
+        .accounts
+        .iter()
+        .filter(|a| a.is_domain_controller() && a.is_enabled())
+        .filter_map(|a| a.dns_host_name.clone())
+        .filter(|h| host_in_domain(h, &snap.domain.dns_name))
+        .collect();
+    // In parallel: an unreachable DC costs a long SMB timeout.
+    let dc_hosts = std::thread::scope(|s| {
+        let threads: Vec<_> = hosts.iter().map(|h| s.spawn(|| collector::hosts::dc(h))).collect();
+        threads.into_iter().filter_map(|t| t.join().ok()).collect()
+    });
+    snap.misc.dc_hosts = Some(dc_hosts);
+
+    if snap.sysvol.is_some() {
+        progress("SYSVOL: Schreibrechte auf Skripte und Programme …");
+        match collector::hosts::sysvol_acls(&format!(r"\\{}\SYSVOL\{}", root.dns_host_name, snap.domain.dns_name)) {
+            Ok(a) => snap.misc.sysvol_acls = Some(a),
+            Err(e) => snap.warnings.push(format!("Dateirechte in SYSVOL nicht lesbar: {e}")),
+        }
+    }
+
     if !snap.is_forest_root() {
         progress("Child-Domäne: Enterprise/Schema Admins über den Global Catalog …");
         if let Err(e) = forest_root_groups(&mut snap, &root.dns_host_name, settings) {

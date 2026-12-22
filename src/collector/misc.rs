@@ -29,7 +29,17 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
     let logon_script_servers = part(warnings, "scriptPath", logon_script_servers(dir, domain_dn));
     let faked_pwd_changes = part(warnings, "Replikationsmetadaten", faked_pwd_changes(dir, domain_dn));
     let deny_unauthenticated_bind = part(warnings, "msDS-Other-Settings", deny_unauthenticated_bind(dir, &root.config_nc));
+    let ou_links = part(warnings, "gPLink der OUs", ou_links(dir, domain_dn));
+    let site_sds = part(warnings, "Standorte", site_sds(dir, &root.config_nc));
+    let synced_sids = part(warnings, "ms-DS-ConsistencyGuid", synced_sids(dir, domain_dn));
+    let laps_guids = part(warnings, "LAPS-Schemaattribute", laps_guids(dir, &root.schema_nc));
     MiscInfo {
+        ou_links,
+        site_sds,
+        synced_sids,
+        laps_guids,
+        dc_hosts: None, // read from the DCs themselves, filled by the live collection
+        sysvol_acls: None,
         deny_unauthenticated_bind,
         logon_script_servers,
         faked_pwd_changes,
@@ -44,6 +54,50 @@ pub(super) fn collect_misc<D: Directory + ?Sized>(dir: &mut D, root: &RootDse, w
         subnets,
         dc_addresses: None, // needs DNS, filled by the live collection
     }
+}
+
+fn ou_links<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<Vec<String>> {
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, "(&(objectClass=organizationalUnit)(gPLink=*))", &["gPLink"]);
+    let mut links = Vec::new();
+    for e in search_or_empty(dir, &req)? {
+        // The DC OU does not count: its links never reach workstations or member servers.
+        if !e.dn.to_ascii_lowercase().starts_with("ou=domain controllers,")
+            && let Some(v) = e.first_str("gPLink")?
+        {
+            links.extend(super::parse::gp_link_guids(v));
+        }
+    }
+    links.sort_unstable();
+    links.dedup();
+    Ok(links)
+}
+
+fn site_sds<D: Directory + ?Sized>(dir: &mut D, config_nc: &str) -> Result<Vec<(String, Bytes)>> {
+    let base = format!("CN=Sites,{config_nc}");
+    let req = SearchRequest::new(&base, Scope::OneLevel, "(objectClass=site)", &[super::ATTR_SD])
+        .with_sd_flags(super::sd_flags::OWNER_AND_DACL);
+    Ok(search_or_empty(dir, &req)?
+        .iter()
+        .filter_map(|e| Some((e.dn.clone(), Bytes(e.first_bytes(super::ATTR_SD)?.to_vec()))))
+        .collect())
+}
+
+fn synced_sids<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<Vec<Sid>> {
+    let filter = "(&(objectCategory=person)(objectClass=user)(mS-DS-ConsistencyGuid=*))";
+    let req = SearchRequest::new(domain_dn, Scope::Subtree, filter, &["objectSid"]);
+    Ok(search_or_empty(dir, &req)?
+        .iter()
+        .filter_map(|e| Sid::from_bytes(e.first_bytes("objectSid")?).ok())
+        .collect())
+}
+
+fn laps_guids<D: Directory + ?Sized>(dir: &mut D, schema_nc: &str) -> Result<Vec<Bytes>> {
+    let filter = "(|(lDAPDisplayName=ms-Mcs-AdmPwd)(lDAPDisplayName=msLAPS-Password))";
+    let req = SearchRequest::new(schema_nc, Scope::OneLevel, filter, &["schemaIDGUID"]);
+    Ok(search_or_empty(dir, &req)?
+        .iter()
+        .filter_map(|e| e.first_bytes("schemaIDGUID").map(|b| Bytes(b.to_vec())))
+        .collect())
 }
 
 fn smartcard_rotation<D: Directory + ?Sized>(dir: &mut D, domain_dn: &str) -> Result<bool> {

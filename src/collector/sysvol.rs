@@ -27,6 +27,9 @@ const PRIVILEGE_RIGHTS: &[&str] = &[
     "SeSyncAgentPrivilege",
     "SeInteractiveLogonRight",
     "SeRemoteInteractiveLogonRight",
+    // GPO-027; restrictions, not grants.
+    "SeDenyInteractiveLogonRight",
+    "SeDenyRemoteInteractiveLogonRight",
 ];
 
 /// Security template of a GPO; carries the "Security Options" registry values.

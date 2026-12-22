@@ -4,6 +4,7 @@
 //! Adding a check: implement [`Check`] in one of the category modules (or a new one)
 //! and add one line to [`registry`].
 
+pub mod access;
 pub mod accounts;
 pub mod acl;
 pub mod consistency;
@@ -16,6 +17,7 @@ pub mod gpo;
 pub mod gpo_pol;
 pub mod gpo_policy;
 pub mod hardening;
+pub mod hosts;
 pub mod hygiene;
 pub mod kerberos;
 pub mod misc;
@@ -313,6 +315,19 @@ pub fn registry() -> Vec<Box<dyn Check>> {
         Box::new(gpo_policy::CredManTrustedCaller),
         Box::new(gpo_pol::AsrRules),
         Box::new(gpo_pol::WsusUserProxy),
+        Box::new(access::AdminLogonRestriction),
+        Box::new(access::SysvolFileRights),
+        Box::new(access::ServiceAdmins),
+        Box::new(access::SyncedAdmins),
+        Box::new(access::LapsReaders),
+        Box::new(access::BroadGmsaReaders),
+        Box::new(access::GpoLinkRights),
+        Box::new(hosts::DcSpooler),
+        Box::new(hosts::DcTlsProtocols),
+        Box::new(hosts::DcSmb1),
+        Box::new(hosts::DcNetbios),
+        Box::new(hosts::DcPatchLevel),
+        Box::new(hosts::DnsZoneTransfer),
         Box::new(gpo_pol::ScriptHostFirewall),
         Box::new(gpo_pol::RemoteDesktopLimits),
         Box::new(gpo_pol::ClientArmoring),

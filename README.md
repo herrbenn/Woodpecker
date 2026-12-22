@@ -3,7 +3,7 @@
 Lesender Active-Directory-Security-Quickcheck als einzelne Binary.
 Schreibt nie ins AD, fordert keine Kerberos-Tickets für Roasting an, probiert keine Kennwörter.
 
-Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 53 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
+Stand: **Meilenstein 5** – Datenerfassung inkl. Security Descriptors, 142 Checks, HTML-Report `Woodpecker_<domäne>_<datum>.html`
 (eine Datei, offline, druckbar), JSON-Export mit identischen Daten und Kurzfazit auf der Konsole.
 In Child-Domänen werden Enterprise/Schema Admins der Root-Domäne über den Global Catalog gelesen.
 Zielplattform: Windows x64. Architektur und Unsicherheiten: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -147,6 +147,19 @@ Prüfsumme in `SHA256SUMS.txt` am selben Release; vergleichen mit
 | GPO-024 | Remotedesktop ohne Zeitlimits oder mit Druckerumleitung |
 | GPO-025 | Kerberos-Armoring (FAST) auf den Clients nicht aktiviert |
 | GPO-026 | LDAP Channel Binding auf den Domain Controllern nicht per GPO aktiviert |
+| GPO-027 | Keine Anmeldesperre für Domänen-Admins auf Arbeitsplätzen und Servern |
+| GPO-028 | Skripte und Programme in SYSVOL durch normale Benutzer änderbar |
+| PRIV-017 | Dienstkonten mit Administratorrechten ohne SPN (Erkennung über den Namen) |
+| PRIV-018 | Privilegierte Konten werden mit Entra ID synchronisiert |
+| ACL-008 | Delegiertes Leserecht auf LAPS-Kennwörter |
+| ACL-009 | gMSA-Kennwort für breite Gruppen abrufbar |
+| ACL-010 | Wer darf weitere GPOs ändern und an OUs oder Standorten verknüpfen |
+| DOM-038 | Druckwarteschlange läuft auf Domain Controllern |
+| DOM-039 | Veraltete TLS-/SSL-Protokolle auf Domain Controllern |
+| DOM-040 | SMBv1 auf Domain Controllern aktiv |
+| DOM-041 | NetBIOS über TCP/IP auf Domain Controllern aktiv |
+| DOM-042 | Updatestand der Domain Controller |
+| DOM-043 | DNS-Zonenübertragung erlaubt |
 
 GPO-Checks lesen SYSVOL (`\\<DC>\SYSVOL\<domäne>\Policies` und `\scripts`) per SMB mit dem Windows-Anmeldekonto, nur lesend.
 Bei `--simple-bind` von einem Rechner außerhalb der Domäne ist SYSVOL meist nicht erreichbar; die Checks sind dann „nicht anwendbar“.
@@ -161,6 +174,11 @@ Woodpecker --ldaps                      # LDAPS statt LDAP 389 + Kerberos-Sealin
 Woodpecker --simple-bind --user auditor@corp.example   # Kennwort wird interaktiv abgefragt
 Woodpecker --from-snapshot Woodpecker_corp.example_2026-12-17.snapshot.json   # offline
 ```
+
+DOM-038..043 lesen direkt von jedem DC (nur lesend): Remote-Registry über `reg.exe`, die Spooler-Pipe und
+das Datum von `ADMIN$\System32\ntoskrnl.exe`. Dafür braucht das Windows-Anmeldekonto Adminrechte auf den DCs,
+sonst sind diese Checks „nicht anwendbar“. GPO-028 liest die Dateirechte in SYSVOL über PowerShell (`Get-Acl`).
+EDR-Software kann diese Aufrufe melden.
 
 Rechte: ein normales Domänenkonto genügt für fast alles. FGPPs (Password Settings Objects)
 sind standardmäßig nur für Domain Admins lesbar; DOM-002 weist darauf hin, wenn der Scan ohne diese Rechte lief.

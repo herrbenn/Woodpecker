@@ -50,6 +50,45 @@ pub struct MiscInfo {
     /// msDS-Other-Settings of CN=Directory Service contains DenyUnauthenticatedBind=1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_unauthenticated_bind: Option<bool>,
+    /// GPO GUIDs with an enabled link on any OU.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ou_links: Option<Vec<String>>,
+    /// (DN, owner + DACL) of the site objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_sds: Option<Vec<(String, Bytes)>>,
+    /// Users with ms-DS-ConsistencyGuid, i.e. synced by Entra Connect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced_sids: Option<Vec<Sid>>,
+    /// schemaIDGUIDs of the LAPS password attributes; empty = no such attribute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laps_guids: Option<Vec<Bytes>>,
+    /// Settings read directly from each DC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dc_hosts: Option<Vec<DcHost>>,
+    /// (path below SYSVOL\<domain>, security descriptor) of scripts and programs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sysvol_acls: Option<Vec<(String, Bytes)>>,
+}
+
+/// Every field is `None` when the DC did not answer or access was denied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DcHost {
+    pub host: String,
+    /// Print spooler pipe exists.
+    pub spooler: Option<bool>,
+    /// Modification date of ntoskrnl.exe (Unix seconds).
+    pub kernel_date: Option<i64>,
+    /// Whitelisted registry values (see collector::hosts).
+    pub registry: Option<Vec<RegValue>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegValue {
+    /// Key below HKLM.
+    pub key: String,
+    pub name: String,
+    /// As printed by `reg query`, DWORDs as 0x….
+    pub data: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

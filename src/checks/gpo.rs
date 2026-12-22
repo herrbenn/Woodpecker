@@ -266,7 +266,7 @@ impl Check for RiskyUserRights {
         };
         let mut severity = Severity::Info;
         let mut affected = Vec::new();
-        for r in &s.privilege_rights {
+        for r in s.privilege_rights.iter().filter(|r| !r.right.starts_with("SeDeny")) {
             if !gp.domain_links.iter().chain(&gp.dc_ou_links).any(|g| g.eq_ignore_ascii_case(&r.gpo)) {
                 continue;
             }

@@ -242,3 +242,13 @@ AD CS (`model/pki.rs`, `checks/pki.rs`, Kategorie „Zertifikatsdienste (AD CS)�
   - DOM-024 (Hoch): allow_update = 1 auf Domänenzone, Root-Zone oder `_msdcs.<Root>`; DOM-025 (Mittel): dasselbe auf allen anderen Zonen. Unsicher: Fehlt die Property oder ist DataLength 0, gilt der Server-Standard; das wird nicht als Fund gewertet. Dieselbe Zone kann in mehreren Partitionen (Legacy + Domain) stehen und dann mehrfach erscheinen. Datenlänge/Id-Layout nach Spezifikation, aber nicht gegen einen echten DC getestet.
   - DOM-026 (Mittel): Allow-ACE mit CREATE_CHILD/GenericAll für Authenticated Users oder Everyone auf einer Zone (auch objekttypbezogen, auch geerbt). Die Zone mit dem DNS-Namen der Domäne ist ausgenommen, weil Clients sich dort selbst eintragen; _msdcs und Reverse-Zonen werden gemeldet. Unsicher: Das ist bei sicheren Updates der Windows-Standard; der Fund ist daher ein Hinweis auf ADIDNS-Angriffsfläche, kein Fehler im Sinne einer Abweichung vom Standard.
   - PRIV-012 (Hoch): `rights_outcome` mit `Target::DnsZone` für Nicht-Tier-0-Principals: GenericAll, WriteDacl, WriteOwner, GenericWrite, WriteProperty, CreateChild, DeleteChild, Delete, Besitzer. CREATE_CHILD von Authenticated Users/Everyone wird ausgenommen (DOM-026). DnsAdmins zählt als Tier 0. Deny-ACEs werden nicht ausgewertet.
+
+## Direkt von den DCs gelesen (DOM-038..043, GPO-028)
+
+`unsafe` ist verboten, deshalb `reg.exe query` und PowerShell `Get-Acl` (immer mit System32-Pfad) statt
+Windows-API. Nicht gegen ein echtes AD getestet. Unsicherheiten:
+- DOM-039/040: ohne Registry-Wert gilt der Windows-Standard der jeweiligen Build-Nummer.
+- DOM-042: Datum von ntoskrnl.exe = Stand des installierten Updates, nicht Installationsdatum.
+- PRIV-017 erkennt Dienstkonten am Namen, PRIV-018 hybride Konten an ms-DS-ConsistencyGuid.
+- GPO-027 prüft die Verknüpfung, nicht ob sie alle Computer erreicht; nur die Sperre für Domänen-Admins.
+- GPO-028 prüft Skripte, Programme und den Ordner scripts, nicht jede Datei.

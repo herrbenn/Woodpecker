@@ -2,6 +2,7 @@
 //! per-object queries are range retrieval for groups with >1500 members.
 
 pub mod dns;
+pub mod hosts;
 mod misc;
 pub mod parse;
 pub mod sysvol;
