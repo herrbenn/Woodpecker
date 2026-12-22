@@ -114,7 +114,8 @@ static DOM_026: CheckMeta = CheckMeta {
     rationale: "Das Recht „Alle untergeordneten Objekte erstellen“ für Authenticated Users auf einer \
                 Zone (Standard bei sicheren Updates) erlaubt jedem Domänenbenutzer, neue Namen \
                 anzulegen, z. B. einen Wildcard-Eintrag oder einen noch nicht vorhandenen \
-                Namen für NTLM-Relay und Umleitungen (ADIDNS-Angriffe).",
+                Namen für NTLM-Relay und Umleitungen (ADIDNS-Angriffe). Die Zone der Domäne selbst \
+                ist ausgenommen, weil Clients dort ihre Einträge selbst anlegen.",
     recommendation: "Recht auf den Zonen entfernen, wenn Clients nicht selbst Einträge anlegen \
                      müssen; sonst Wildcard-Eintrag selbst anlegen und \
                      Updates auf Domänencomputer beschränken.",
@@ -137,6 +138,10 @@ impl Check for ZoneCreateChild {
                 continue;
             };
             read += 1;
+            // Domain members register themselves here and need the right.
+            if z.name.eq_ignore_ascii_case(&ctx.snap.domain.dns_name) {
+                continue;
+            }
             let who: std::collections::BTreeSet<&str> = sd
                 .allow_aces()
                 .filter(|a| a.mask & (r::CREATE_CHILD | r::GENERIC_ALL) != 0 || a.mask & r::FULL_CONTROL == r::FULL_CONTROL)
@@ -258,11 +263,19 @@ mod tests {
         let helpdesk = dom_sid().with_rid(5000);
         let au_cc = build::sd(&da, &[build::allow(&wk::authenticated_users(), r::CREATE_CHILD)]);
         let clean = build::sd(&da, &[build::allow(&wk::authenticated_users(), r::READ_PROP), build::allow(&da, r::FULL_CONTROL)]);
-        let mut s = snap_with(vec![zone("corp.example", Some(2), Some(au_cc.clone()))]);
+        let mut s = snap_with(vec![zone("Corp.example", Some(2), Some(au_cc.clone()))]);
+        assert_eq!(ZoneCreateChild.run(&Context::new(&s, &t)), Outcome::Pass); // own domain zone
+        s = snap_with(vec![
+            zone("corp.example", Some(2), Some(au_cc.clone())),
+            zone("_msdcs.corp.example", Some(2), Some(au_cc.clone())),
+            zone("other.example", Some(2), Some(au_cc)),
+        ]);
         s.accounts.push(user("helpdesk", 5000));
         let Outcome::Finding { affected, .. } = ZoneCreateChild.run(&Context::new(&s, &t)) else {
             panic!("Fund erwartet")
         };
+        let names: Vec<_> = affected.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["_msdcs.corp.example", "other.example"]);
         assert!(affected[0].detail.contains("Authenticated Users"));
         // AU CreateChild is DOM-026 only.
         assert_eq!(ZoneRights.run(&Context::new(&s, &t)), Outcome::Pass);
